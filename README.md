@@ -8,15 +8,15 @@
 
 https://github.com/user-attachments/assets/13651d1e-07ba-4a8f-a208-9dc01799d5a1
 
-> **Status: early stage.** `/bigbang` has been tested end to end in Claude Code on a public 12-service project, and in GitHub Copilot on a real project; OpenAI Codex and Cursor are untested so far. [Universe](universe/README.md), the app that turns each knowledge base into a project agent, had its first release (0.1.0, early). Try it, break it and tell us what happened. See the [roadmap](#roadmap).
+> **Status: early stage.** bigbang has been tested end to end in Claude Code and GitHub Copilot; OpenAI Codex and Cursor are untested so far. Universe has had its first release (0.1.0). Try it, break it and tell us what happened. See the [roadmap](#roadmap).
 
 **See a real one:** [bigbang-kb/demo-online-boutique](https://github.com/bigbang-kb/demo-online-boutique) holds the knowledge base and assistant that bigbang generated from Google's Online Boutique, with the knowledge base pages exactly as bigbang wrote them. Read it on GitHub, or clone it and ask `/online-boutique` questions.
 
-**Contents:** [What is bigbang?](#what-is-bigbang) · [Quick start](#quick-start) · [What it looks like](#what-it-looks-like) · [What you get](#what-you-get) · [The T0.yaml](#the-t0yaml) · [Using it across a company](#using-bigbang-across-a-company-build-your-universe) · [Safety and privacy](#safety-and-privacy) · [Troubleshooting](#troubleshooting) · [Roadmap](#roadmap) · [Contributing](#contributing)
+**Contents:** [What are bigbang, gravity and universe?](#what-are-bigbang-gravity-and-universe) · [How to try it](#how-to-try-it) · [Install and use universe](#install-and-use-universe) · [Install and use bigbang](#install-and-use-bigbang) · [What it looks like](#what-it-looks-like) · [What you get](#what-you-get-after-bigbang) · [Using it across a company](#using-bigbang-across-a-company) · [Safety and privacy](#safety-and-privacy) · [Troubleshooting](#troubleshooting) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
 ---
 
-## What is bigbang?
+## What are bigbang, gravity and universe?
 
 **Today, engineering knowledge is scattered.**
 
@@ -35,76 +35,130 @@ https://github.com/user-attachments/assets/13651d1e-07ba-4a8f-a208-9dc01799d5a1
 - **A knowledge base for your AI to work from.** It covers the architecture, components, APIs, data, deployment and operations, and every fact cites its source. People can read it too, as markdown or as a website.
 - **An assistant that knows your project,** e.g. `/my-project`. An engineer can ask *"how does an order reach the database?"* and a product owner can ask *"what happens if a book sells out during checkout?"* Both get an answer they can follow, with sources.
 
-When the project changes, run `/gravity` to bring the knowledge base up to date.
+**gravity keeps it up to date.** When the project changes, run `/gravity` and it updates the knowledge base to match.
 
-**What makes it different:**
+**universe puts every project in the browser.** It's a self-hosted web app where anyone in the company picks a project's agent and asks it anything, without an AI coding tool. bigbang publishes each knowledge base to it, so you never create an agent by hand. *(early)*
 
-- **Made for any AI tool.** bigbang is a set of agent skills: plain markdown instructions in the open `SKILL.md` format, which Claude Code, GitHub Copilot, OpenAI Codex, Cursor and other tools support. It has been tested in Claude Code and GitHub Copilot so far.
-- **No new connectors and no server.** bigbang uses the access your AI tool already has: your files, `git`, your shell, and any MCP servers you've connected. (MCP servers are connectors your AI tool can use to reach other systems, e.g. Confluence, Jira, Grafana or a database.)
-- **Live answers too.** If you've connected your log, monitoring or ticket systems, the assistant can look things up there, e.g. *"why are orders failing in production right now?"*
-- **Standardized output.** Every project's knowledge base has the same layout, so assistants, people and (later) agents can work with any project the same way.
-- **Safe by default.** bigbang is read-only towards sources, reads database schemas only, redacts secrets, and asks before running commands.
-
-## The names
+### The names
 
 bigbang borrows its vocabulary from cosmology. It's a little playful, and it maps to how the pieces fit together.
 
 | Name | What it is |
 |---|---|
 | **`T0.yaml`** | The project's configuration. Time doesn't exist before the big bang; T0 is where it starts. |
-| **`/bigbang`** | Creates the project's knowledge base and skill from its T0. |
+| **`/bigbang`** | Creates the project's knowledge base and assistant from its T0. |
 | **`/gravity`** | Keeps the knowledge base up to date as code, configs and tools change. It makes things that are floating around fall into place. |
 | **universe** | A self-hosted web app where anyone in the company chats with an agent for each project, built on its knowledge base. *(early)* |
 
-## How it works
+### How it works
 
 ```mermaid
 flowchart LR
     sources["Git repos · CI/CD · Registries<br/>API specs and gateways · DB schemas<br/>Docs and wikis · Infrastructure · Monitoring"]
-    t0["T0.yaml"] --> bang["/bigbang"]
-    sources --> bang
-    bang --> kb["knowledgebase/"]
-    bang --> skill["skills/#lt;project#gt;/"]
+    t0["T0.yaml"] --> run["/bigbang"]
+    sources --> run
+    run --> kb["knowledgebase/"]
+    run --> skill["skills/#lt;project#gt;/"]
     skill --> tools["Claude Code · Copilot · Codex · Cursor"]
-    gravity["/gravity"] -. keeps current .-> kb
+    gravity["/gravity"] -. keeps up to date .-> kb
     kb -. published to .-> universe["universe: one agent per project"]
 ```
 
-## Quick start
+### Why bigbang
+
+- **Made for any AI tool.** bigbang is a set of agent skills: plain markdown instructions in the open `SKILL.md` format, which Claude Code, GitHub Copilot, OpenAI Codex, Cursor and other tools support. It has been tested in Claude Code and GitHub Copilot so far.
+- **No new connectors, and bigbang needs no server.** It uses the access your AI tool already has: your files, `git`, your shell, and any MCP servers you've connected. (MCP servers are connectors your AI tool can use to reach other systems, e.g. Confluence, Jira, Grafana or a database.)
+- **Live answers too.** If you've connected your log, monitoring or ticket systems, the assistant can look things up there, e.g. *"why are orders failing in production right now?"*
+
+## How to try it
 
 ### What you need
 
-- An AI coding tool that supports `SKILL.md` skills, e.g. Claude Code.
-- `git`.
-- [Node.js](https://nodejs.org) 18 or later, only for the one-line installer.
-- Read access to the project's sources: the repos, and any wiki or other systems you want included.
+- **For bigbang:**
+  - an AI coding tool that supports `SKILL.md` skills, e.g. Claude Code;
+  - `git`;
+  - [Node.js](https://nodejs.org) 18 or later, only for the one-line installer;
+  - read access to the project's sources: the repos, and any wiki or other systems you want included.
+- **For universe (optional):** [Docker](https://docs.docker.com/get-docker/) and an API key for a model provider (Anthropic by default; OpenAI and local models through Ollama can be configured).
 
-### 1. Install the skills into a hub folder
+### Two parts, in this order
 
-bigbang writes each project's T0, knowledge base and assistant into one folder of your own, the **hub**. Create it and install both skills into it (they work as a pair). With [Node.js](https://nodejs.org) 18 or later:
+1. **[Install and use universe](#install-and-use-universe)** (optional): the web app where each project gets an agent.
+2. **[Install and use bigbang](#install-and-use-bigbang)**: builds the knowledge base and the assistant, and keeps them up to date with gravity.
+
+Start universe first, and each project's agent appears in it on its own as soon as its bigbang run finishes.
+
+## Install and use universe
+
+> **Universe is optional.** It needs Docker and an API key for a model provider, and each answer costs a little.
+> Prefer to start with bigbang alone? It gives you a knowledge base, `/gravity` to keep it up to date, and an assistant named after your project in your AI tool. [Skip universe for now and go to Install and use bigbang](#install-and-use-bigbang).
+> You can start universe any time later. Projects you've already run bigbang on then need one command to show up in Universe: `npx bigbang-kb announce --all`, run in your knowledge hub.
+
+Put your API key in a `.env` file and start the ready-made image:
 
 ```bash
-mkdir my-hub && cd my-hub
+echo "ANTHROPIC_API_KEY=..." > .env      # or another provider's key: see .env.example
+docker run -d --name universe --restart unless-stopped \
+  -p 127.0.0.1:4100:4100 --env-file .env -v universe-data:/data \
+  ghcr.io/bigbang-kb/universe:latest
+```
+
+On Windows PowerShell:
+
+```powershell
+Set-Content -Path .env -Value "ANTHROPIC_API_KEY=..." -Encoding ascii
+docker run -d --name universe --restart unless-stopped `
+  -p 127.0.0.1:4100:4100 --env-file .env -v universe-data:/data `
+  ghcr.io/bigbang-kb/universe:latest
+```
+
+Open http://127.0.0.1:4100. **The page is empty for now:** your first project's agent appears there once you run bigbang on it, in the next part.
+
+- [`universe/.env.example`](universe/.env.example) lists every setting: other model providers' keys (OpenAI, or a local model through Ollama), the model, whether agents may read source code, the question log, and team mode. Add the ones you need to your `.env`, one `NAME=value` per line.
+- `-v universe-data:/data` keeps the agents, conversations and knowledge in a volume, so they survive updates. `127.0.0.1:` keeps universe reachable from this machine only.
+- **Universe on another port or another machine?** bigbang looks for it at http://127.0.0.1:4100. Otherwise, set `BIGBANG_UNIVERSE_URL` (e.g. `http://127.0.0.1:4200` or `https://universe.example.com`) before you start your AI tool, because bigbang publishes from your AI tool's shell. For a universe in shared mode, also set `BIGBANG_UNIVERSE_TOKEN` to its publish token. To publish by hand instead: `npx bigbang-kb announce --all --url <address>`.
+- Updates, backups, building it yourself with docker compose, and running it for a team: see the [universe README](universe/README.md).
+
+Universe is now running. Leave it running, and go on to install bigbang.
+
+## Install and use bigbang
+
+Installing bigbang installs gravity too: they work as a pair.
+
+### 1. Install the skills into a knowledge hub
+
+bigbang writes every project's T0, knowledge base and assistant into one folder of your own, the **knowledge hub**. Create it and install the skills into it:
+
+```bash
+mkdir knowledge-hub && cd knowledge-hub
 npx bigbang-kb init
 ```
 
-It asks which AI tool you use, or detects it from the folder, and copies the skills into that tool's skills folder. Use `--tool claude|copilot|codex|cursor|gemini` to choose directly. Then open your AI tool in `my-hub/` and run everything there. Later, `npx bigbang-kb update` replaces the skills with the newest version and never touches your projects.
+It asks which AI tool you use, or detects it from the folder, and copies the skills into that tool's skills folder. Use `--tool claude|copilot|codex|cursor|gemini` to choose directly. You now have:
+
+```text
+knowledge-hub/
+├── .claude/skills/     bigbang and gravity (the folder depends on your AI tool)
+└── projects/           your projects go here, one folder each
+```
+
+Open your AI tool in `knowledge-hub/` and run everything there. Later, `npx bigbang-kb update` replaces the skills with the newest version and never touches your projects.
 
 <details>
 <summary>Without Node.js: copy the skills by hand</summary>
 
 ```bash
 git clone https://github.com/bigbang-kb/bigbang.git
-mkdir -p my-hub/.claude/skills my-hub/projects
-cp -r bigbang/skills/bigbang bigbang/skills/gravity my-hub/.claude/skills/
+mkdir -p knowledge-hub/.claude/skills knowledge-hub/projects
+cp -r bigbang/skills/bigbang bigbang/skills/gravity knowledge-hub/.claude/skills/
 ```
 
 On Windows (PowerShell):
 
 ```powershell
 git clone https://github.com/bigbang-kb/bigbang.git
-New-Item -ItemType Directory -Force my-hub/.claude/skills, my-hub/projects | Out-Null
-Copy-Item -Recurse bigbang/skills/bigbang, bigbang/skills/gravity my-hub/.claude/skills/
+New-Item -ItemType Directory -Force knowledge-hub/.claude/skills, knowledge-hub/projects | Out-Null
+Copy-Item -Recurse bigbang/skills/bigbang, bigbang/skills/gravity knowledge-hub/.claude/skills/
 ```
 
 These use Claude Code's skills folder. For other tools, copy the two folders into that tool's folder instead:
@@ -120,57 +174,30 @@ These use Claude Code's skills folder. For other tools, copy the two folders int
 
 </details>
 
-To share the hub with your team, make it a git repository (`git init`) and commit it.
+To share the knowledge hub with your team, make it a git repository (`git init`) and commit it.
 
-### 2. Try it on a public project
+### 2. Describe your project in a T0.yaml
 
-Save this as `my-hub/projects/online-boutique/T0.yaml`. It points at [Online Boutique](https://github.com/GoogleCloudPlatform/microservices-demo), a public demo shop of 12 microservices:
+A `T0.yaml` is a configuration file that lists where your project's knowledge lives: its repos, wikis, configs and live systems. Each project gets a folder in `projects/` with its T0 inside, e.g. `projects/my-project/T0.yaml`.
 
-```yaml
-# yaml-language-server: $schema=../../.claude/skills/bigbang/t0.schema.json
-bigbang: 1
-project:
-  name: Online Boutique
-  description: A demo web shop made of 12 microservices that talk over gRPC, deployed to Kubernetes.
-sources:
-  project:
-    microservices-demo: https://github.com/GoogleCloudPlatform/microservices-demo.git
-knowledgebase:
-  depth: quick      # a fast first look; standard and deep read more
-  html: true        # also build a small website from the knowledge base
-```
+You list where to look; bigbang works out the rest by reading (which repos are APIs or front ends, what's exposed, where things run) and records its evidence, so you can check it and correct it.
 
-Then, in your AI tool:
+There are two ways to get a T0.
+
+**Let bigbang draft it** from wherever your project is best described. In your AI tool:
 
 ```text
-/bigbang online-boutique
-```
-
-bigbang shows what it will read, then starts. It clones the repo, reads it, and writes the knowledge base and an assistant next to the T0. The assistant is named after `project.name`, so ask it:
-
-```text
-/online-boutique in plain terms, what does this shop do?
-/online-boutique what happens when a customer checks out?
-```
-
-Open `projects/online-boutique/knowledgebase/index.md` to read the pages, or `knowledgebase/html/index.html` in a browser.
-
-**Time and cost.** A bang reads a lot of files, which takes time and uses your AI tool's tokens. Start with `depth: quick`. `standard` (the default) and `deep` read more and take longer, so use them once you've seen what you get.
-
-### 3. Describe your own project
-
-Let bigbang draft a T0 from wherever your project is best described:
-
-```text
-/bigbang init mcp://wiki/spaces/PROJ/pages/Project Overview  # the project's wiki page (or its URL)
 /bigbang init https://github.com/my-org/my-app               # one repository
 /bigbang init https://git.example.com/projects/PROJ          # a whole project or org on your git host
 /bigbang init ../my-project-repos                            # a folder with your cloned repos
+/bigbang init mcp://wiki/spaces/PROJ/pages/Project Overview  # the project's wiki page (or its URL)
 ```
 
-From a wiki page, it reads that page and up to 20 related pages (`--pages` changes that). It drafts the repos, environments, log and monitoring links and owners from them, and marks every value with the page it came from, so you can check it.
+It writes `projects/<project name>/T0.yaml`. From a wiki page, it reads that page and up to 20 related pages (`--pages` changes that). It drafts the repos, environments, log and monitoring links and owners from them, and marks every value with the page it came from, so you can check it.
 
-Or write one yourself, and save it as `projects/my-project/T0.yaml`. This is all a T0 needs:
+**The draft is a starting point.** Check it, and add the wikis, config repos and live systems it couldn't find: the more sources the T0 lists, the more complete the knowledge base.
+
+**Or write it yourself.** The smallest T0 that works names the project and one source. Save it as `projects/my-project/T0.yaml`:
 
 ```yaml
 bigbang: 1
@@ -180,18 +207,61 @@ sources:
     app: ../my-app
 ```
 
-Then run `/bigbang my-project` and ask `/my-project how do I run this locally?`.
+That's enough to start, but the more the T0 lists (other repos, wikis, API specs, environments, log and monitoring systems), the more complete the knowledge base. To add them, see [T0 configuration](docs/t0.md), the commented [template](skills/bigbang/T0.yaml), or a [large-project example](skills/bigbang/examples/large-project.T0.yaml) with ~100 repos, several environments and live log systems.
 
-To go further, see the commented [template](skills/bigbang/T0.yaml), the [sample T0](projects/sample/T0.yaml), or a [large-project example](skills/bigbang/examples/large-project.T0.yaml) with ~100 repos, several environments and live log systems.
+> **Trying it out first?** Use a public demo project instead of your own. [Online Boutique](https://github.com/GoogleCloudPlatform/microservices-demo) is a demo shop of 12 microservices. Save this as `projects/online-boutique/T0.yaml`, and read `online-boutique` wherever the steps below say `my-project`:
+>
+> ```yaml
+> # yaml-language-server: $schema=../../.claude/skills/bigbang/t0.schema.json
+> bigbang: 1
+> project:
+>   name: Online Boutique
+>   description: A demo web shop made of 12 microservices that talk over gRPC, deployed to Kubernetes.
+> sources:
+>   project:
+>     microservices-demo: https://github.com/GoogleCloudPlatform/microservices-demo.git
+> knowledgebase:
+>   depth: quick      # a fast first look; standard and deep read more
+>   html: true        # also build a small website from the knowledge base
+> ```
 
-### 4. Keep it current
+### 3. Run bigbang
+
+In your AI tool:
+
+```text
+/bigbang my-project
+```
+
+bigbang shows what it will read, then starts. It clones the repos, reads them, and writes the knowledge base and the assistant next to the T0, in `projects/my-project/`. The assistant is named after `project.name`.
+
+When universe is running on the same machine, bigbang publishes the project's knowledge base to it at the end of the run, and the run's report says so.
+
+- **Time and cost.** A run reads a lot of files, which takes time and uses your AI tool's tokens. Start with `depth: quick` (under `knowledgebase:` in the T0). `standard` (the default) and `deep` read more and take longer, so use them once you've seen what you get.
+- **Your AI tool's model reads your code.** bigbang runs inside your AI tool, so what it reads is sent to that tool's model. Use a tool and model your organization allows for that code.
+
+### 4. Ask it
+
+**In your AI tool**, ask the assistant:
+
+```text
+/my-project in plain terms, what does this project do?
+/my-project how do I run this locally?
+/online-boutique what happens when a customer checks out?
+```
+
+**In universe**, if it's running: the project's agent is already there. Open http://127.0.0.1:4100, pick the project and chat with it. Its answers cite the pages and source lines it read. Started universe after running bigbang? Run `npx bigbang-kb announce --all` in the knowledge hub to publish your projects to it.
+
+To read the pages yourself, open `projects/my-project/knowledgebase/index.md`, or `knowledgebase/html/index.html` in a browser when the T0 has `html: true`.
+
+### 5. Keep it up to date with gravity
 
 ```text
 /gravity my-project --check     # how far behind is the knowledge base?
 /gravity my-project             # update it
 ```
 
-gravity finds what changed since the last run, in the sources and in the T0, and rewrites only the affected pages. It adds a plain-language entry to `changelog.md` describing what changed in the project. Notes your team adds to pages inside `<!-- human -->…<!-- /human -->` blocks are always kept.
+gravity finds what changed since the last run, in the sources and in the T0, and rewrites only the affected pages. It adds a plain-language entry to `changelog.md` describing what changed in the project, and publishes the update to universe when it's running. Notes your team adds to pages inside `<!-- human -->…<!-- /human -->` blocks are always kept.
 
 You don't have to remember to check. The project assistant can compare the knowledge base with its git sources, and tells you when it is behind for what you asked about.
 
@@ -209,9 +279,11 @@ The assistant answers from these pages and cites them too:
 >
 > **Assistant:** A flat $8.99 for any order with at least one item, whatever the address or the number of items. The quote comes from the shipping service (`components/shippingservice.md`, citing `src/shippingservice/quote.go#L34-L39`)…
 
+In universe, every citation in an answer is checked against what the agent actually read in that conversation: verified ones show green, and a click opens the page or the source lines.
+
 The complete Online Boutique knowledge base and assistant are in the [demo repo](https://github.com/bigbang-kb/demo-online-boutique). [`projects/sample/`](projects/sample/) shows the complete layout for a fictional bookshop. It's a skeleton: the files, frontmatter and sections are real, but there's no content, because its sources are imaginary.
 
-## What you get
+## What you get after bigbang
 
 Everything is written next to your `T0.yaml`:
 
@@ -249,68 +321,12 @@ projects/my-project/
 
 Commit the whole folder. Only `.bigbang/notes/` is git-ignored. Anyone who checks it out can use the assistant and run `/gravity`.
 
-## The T0.yaml
+## Using bigbang across a company
 
-A T0 says three things: **where to look**, **what no source contains**, and **corrections**. bigbang works out the rest by reading:
-- which repos are APIs, batch jobs, libraries or front ends;
-- what is reachable from outside;
-- which gateway, access-policy, database or deployment repo belongs to which component;
-- which hosts each component runs on, in each environment.
-
-It records each conclusion with its evidence, so you can check it, and you correct it with `notes` when it's wrong.
-
-| Section | For |
-|---|---|
-| `sources.project` | This project's own material, documented in full: a repo, a folder, or a **whole project, org or group of repos in one line**. Its configuration kept elsewhere (e.g. access policies in another team's repository) belongs here too. |
-| `sources.shared` | Other teams' libraries and platforms it may use: shared frameworks, the API gateway, an access service. bigbang checks which repos actually depend on each one and at which version, reads it at that version, and skips the ones nobody uses. Documented only as far as this project uses them. |
-| `sources.docs` | Written documentation: wiki spaces, design documents, ADRs, runbooks. When docs and code disagree, the code wins and the conflict is recorded. |
-| `live` | Systems the project assistant may look things up in when someone asks: logs, monitoring, metrics, tickets. Each one has how to reach it (an MCP server or a command) and links per environment. |
-| `environments` | The environments and the sites (data centres, regions) each runs in. |
-| `conventions` | Facts no source contains, in plain language, e.g. "requests go gateway → load balancer → VMs". |
-
-Entry names are ids you choose. Nothing in the format is tied to a particular company's setup.
-
-**A whole project in one line.** Point `from` at a project or org and every repo in it becomes a source. A new repo is picked up by the next `/gravity` run.
-
-```yaml
-sources:
-  project:
-    shop:
-      from: https://git.example.com/projects/SHOP     # or https://github.com/my-org, or a folder of clones
-      repos: ["*", "!*-sandbox"]                       # optional filter
-      per_repo:
-        legacy-api: { notes: "Deprecated; replaced by orders-api." }
-```
-
-Each source's `from` says where to read it from:
-
-| `from` | Example |
-|---|---|
-| Local path | `../my-app` |
-| Git repo | `git@github.com:org/api.git` |
-| A whole project, org or folder of repos | `https://git.example.com/projects/SHOP`, `../all-clones` |
-| URL | `https://developer.example.com/openapi.yaml` |
-| Path inside another source | `api:db/migrations` |
-| MCP server | `mcp://wiki/spaces/PROJ` |
-| Package | `npm:@org/sdk`, `maven:com.org:client`, `oci:ghcr.io/org/app` |
-| Command output | `"$ kubectl get deploy -n shop -o yaml"` |
-
-The command form makes T0 open-ended: anything you can export from a command line can be a source.
-
-Secrets never go in T0. Write `${env:NAME}` and keep the value in an environment variable.
-
-**Editor support:** T0 has a [JSON Schema](skills/bigbang/t0.schema.json). Editors with YAML language support (VS Code, JetBrains) give autocomplete, hover help and error highlighting through the first line of the template:
-
-```yaml
-# yaml-language-server: $schema=../../skills/bigbang/t0.schema.json
-```
-
-## Using bigbang across a company: build your universe
-
-bigbang works on one project at a time, and a company has many. The intended setup is a single **hub repository** that holds every project's knowledge base:
+bigbang works on one project at a time, and a company has many. The intended setup is a single **knowledge hub** repository that holds every project's knowledge base:
 
 ```text
-company-hub/
+knowledge-hub/
 ├── .claude/skills/          bigbang and gravity, plus every generated project skill
 ├── .bigbang-cache/          shared clones and snapshots (never committed)
 ├── projects/
@@ -320,39 +336,28 @@ company-hub/
 │   └── data-platform/       ...
 ```
 
-Nothing records where the hub is. `/bigbang <name>`, `/gravity <name>` and `/gravity --all` find it by looking up from the folder you're in for the folder that holds `projects/`, like git finds its repository. So they work from the hub root, from `projects/`, or from inside a project folder. A path to a T0 works from anywhere. Everything a run writes goes next to that T0, and the project skill is installed at the hub root, e.g. `.claude/skills/<name>/`.
+Nothing records where the knowledge hub is. `/bigbang <name>`, `/gravity <name>` and `/gravity --all` find it by looking up from the folder you're in for the folder that holds `projects/`, like git finds its repository. So they work from the hub root, from `projects/`, or from inside a project folder. A path to a T0 works from anywhere. Everything a run writes goes next to that T0, and the project skill is installed at the hub root, e.g. `.claude/skills/<name>/`.
 
-1. **Bang each project.** Each team writes a T0 for its project (`/bigbang init` gets them most of the way) and runs `/bigbang <name>` in the hub.
+1. **Run bigbang on each project.** Each team writes a T0 for its project (`/bigbang init` gets them most of the way) and runs `/bigbang <name>` in the knowledge hub.
    - Shared libraries can get their own bigbang project in the hub, and the projects that use them link to it.
-2. **Commit to the hub.** Commit the knowledge bases and skills. Anyone who clones the hub gets an assistant for every project in their AI tool.
-3. **Keep it current.**
+2. **Commit to the knowledge hub.** Commit the knowledge bases and skills. Anyone who clones it gets an assistant for every project in their AI tool.
+3. **Keep it up to date.**
    - Run `/gravity <project>` after changes, or `/gravity --all` for the whole hub. `/gravity --all --check` shows which projects are behind.
    - To automate it, `/gravity schedule` prints a ready-made scheduled CI job for the hub that opens a pull request with the updates.
-4. **Run a universe** (optional, see below). Every bang and gravity run is then published to it, and anyone in the organization (engineering, product, business, support) can chat with each project's agent in the browser, without an AI coding tool.
+4. **Run universe for the team** (see below). Every bigbang and gravity run is then published to it, and anyone in the organization (engineering, product, business, support) can chat with each project's agent in the browser, without an AI coding tool.
 
-### Universe: an agent for every project
+### Universe for a team
 
-[Universe](universe/README.md) is a self-hosted web app. Pick a project's agent from a list and ask it anything about the project; it answers from the knowledge base, can check details in the source code, and cites what it read. It's early: try it, and tell us what breaks.
+Run universe on a server in shared mode, behind your sign-in proxy, and let the knowledge hub's CI publish each merged change: `/gravity schedule` prints the workflow. The CI job needs two secrets: `BIGBANG_UNIVERSE_URL` (universe's address, reachable from the CI runner) and `BIGBANG_UNIVERSE_TOKEN` (universe's `UNIVERSE_PUBLISH_TOKEN`). The hub never needs to be mounted or reachable from universe.
 
-You never create an agent by hand. bigbang publishes each knowledge base when a run ends, and universe creates or updates the project's agent. Start universe from its ready-made image:
-
-```bash
-echo "ANTHROPIC_API_KEY=..." > .env      # or another provider's key: see universe/README.md
-docker run -d --name universe --restart unless-stopped \
-  -p 127.0.0.1:4100:4100 --env-file .env -v universe-data:/data \
-  ghcr.io/bigbang-kb/universe:latest     # http://127.0.0.1:4100
-```
-
-(On Windows PowerShell, and to build it yourself with docker compose, see the [universe README](universe/README.md#run-it-with-docker).)
-
-Then run `/bigbang <project>` in a hub on the same machine: the agent shows up in universe. To publish projects banged earlier, run `npx bigbang-kb announce --all` in the hub.
-
-**For a team**, run universe on a server in shared mode, behind your sign-in proxy, and let the hub's CI publish each merged change: `/gravity schedule` prints the workflow. The hub never needs to be mounted or reachable from universe. The [universe README](universe/README.md) covers the settings, deployment modes, private repositories, and where data goes.
+Team members' own bigbang and gravity runs don't publish: they find no universe and say so in one line. That's on purpose, so changes reach universe only after review. Anyone who should publish directly sets the same two variables before starting their AI tool. The [universe README](universe/README.md) covers the settings, deployment modes, private repositories, and where data goes.
 
 A hosted universe and a knowledge base registry are planned later, as the way bigbang sustains itself.
 
-**Where clones go.** Repositories and wiki pages that bigbang fetches go into a cache that is never committed:
-- In a hub, that is one shared `.bigbang-cache/` at the hub root, so a repo used by several projects is cloned once.
+### Where clones go
+
+Repositories and wiki pages that bigbang fetches go into a cache that is never committed:
+- In a knowledge hub, that is one shared `.bigbang-cache/` at the hub root, so a repo used by several projects is cloned once.
 - Outside a hub, it is `.bigbang/cache/` in the project.
 - Set `BIGBANG_CACHE` to put it anywhere else, e.g. a larger disk.
 
@@ -393,10 +398,10 @@ sources:
 
 - **Merging.** bigbang merges the base into the project's T0 before it starts. Where both set the same key, the project's T0 wins, so one project can override or add to anything shared.
 - **Updates.** A change to the base reaches every project on its next `/gravity` run.
-- **Limits.** A base never holds a project or project sources, and you can't bang it on its own.
+- **Limits.** A base never holds a project or project sources, and bigbang never runs on a base by itself.
 - **New projects.** `/bigbang init` adds the `extends` line automatically when `projects/T0.base.yaml` exists.
 - **Explicit only.** bigbang uses a base only when a project's T0 names it in `extends`, so nothing is merged in silently.
-- **When to skip it.** A hub works fine without a base. You don't need one for a single project or for projects that share nothing.
+- **When to skip it.** A knowledge hub works fine without a base. You don't need one for a single project or for projects that share nothing.
 
 Full example: [`T0.base.yaml`](skills/bigbang/examples/hub.T0.base.yaml).
 
@@ -410,13 +415,14 @@ A knowledge base is shared widely, so bigbang is careful about what goes into it
 - **Confirmation.** If your T0 lists commands to run (`$ command` sources), it shows them and asks first; `safety.commands` changes that. It reads the repos and pages in the T0 without asking.
 - **Live lookups are read-only.** The project assistant only reads logs, monitoring and tickets, keeps queries narrow, masks personal data, and never stores the results. `safety.live` can make it ask first, or turn lookups off.
 - **Honesty.** It doesn't invent. Every fact is cited, and gaps go into `open-questions.md`.
-- **Your AI tool's model sees what bigbang reads.** bigbang runs inside your AI tool, so the code and documents it reads are sent to the model that tool uses. Use a tool and model your organization allows for that material.
+- **Your AI tool's model sees what bigbang reads.** bigbang runs inside your AI tool, so the code and documents it reads are sent to the model that tool uses. Use a tool and model your organization allows for that material. The same goes for universe's model provider.
 
 Details are in [`references/safety.md`](skills/bigbang/references/safety.md).
 
 ## Troubleshooting
 
 - **The project assistant doesn't show up.** Some tools only load skills at startup. Restart your tool or start a new session, then try `/<project>` again.
+- **The project's agent doesn't show up in universe.** Check that universe is running at http://127.0.0.1:4100 on the same machine, then run `npx bigbang-kb announce --all` in the knowledge hub. If universe uses another port or runs on a server, set `BIGBANG_UNIVERSE_URL` to its address, plus `BIGBANG_UNIVERSE_TOKEN` when it's in shared mode, and start your AI tool again so bigbang sees them (see the [universe README](universe/README.md#deployment-modes)).
 - **The knowledge base says something wrong.** Add a correction to the T0, e.g. under `notes` for that source, and run `/gravity <project>`. Corrections in the T0 always win over what bigbang inferred. Or add a note to the page inside `<!-- human -->…<!-- /human -->`, which every update keeps.
 - **A run was interrupted.** Run the same command again. bigbang and gravity record their progress and carry on where they stopped.
 - **A run takes too long.** Set `knowledgebase.depth: quick`, or narrow what is read with `include`/`exclude` on a source.
@@ -429,8 +435,8 @@ Details are in [`references/safety.md`](skills/bigbang/references/safety.md).
 - [x] `/bigbang` skill (instructions, references, templates), drafted
 - [x] Sample project skeleton showing the output layout
 - [x] `/gravity` skill (change detection, page impact, changelog, freshness check, scheduling), drafted
-- [x] First real end-to-end bang on a public project ([Online Boutique](https://github.com/GoogleCloudPlatform/microservices-demo), 12 services), in Claude Code
-- [ ] First gravity update on a real upstream change
+- [x] First real end-to-end run on a public project ([Online Boutique](https://github.com/GoogleCloudPlatform/microservices-demo), 12 services), in Claude Code
+- [x] First gravity update on a real upstream change
 - [x] Tested in GitHub Copilot, on a real project
 - [ ] Tested in OpenAI Codex and Cursor
 - [x] `npx bigbang-kb` installer that installs `/bigbang` and `/gravity` together
@@ -438,7 +444,7 @@ Details are in [`references/safety.md`](skills/bigbang/references/safety.md).
 
 **Phase 2: the universe**
 - [x] Self-hostable universe app: choose a project agent and chat with it, with answers that cite the knowledge base and the source code (universe 0.1.0, early; [ready-made Docker image](universe/README.md#the-ready-made-image))
-- [x] Every bang is published to universe, which creates and manages the project's agent (bigbang 0.2.0), and a hub's CI can publish each merged change
+- [x] Every bigbang run is published to universe, which creates and manages the project's agent (bigbang 0.2.0), and a knowledge hub's CI can publish each merged change
 - [ ] Tested with more model providers than Anthropic's
 - [ ] Webhooks that trigger `/gravity` automatically
 
@@ -459,8 +465,9 @@ skills/bigbang/
 skills/gravity/
 ├── SKILL.md                  the /gravity skill: usage and steps
 └── references/               change detection, page impact, scheduling
+docs/t0.md                    T0 configuration: what a T0 can hold
 projects/sample/              example T0 and the output layout (skeleton)
-bin/cli.js, package.json      the npx bigbang-kb installer (copies the skills; no dependencies)
+bin/cli.js, package.json      the npx bigbang-kb installer and announce (no dependencies)
 scripts/                      checks run by CI: T0 files, the sample knowledge base, links, the installer
 universe/                     the universe web app (TypeScript; its own README, tests and Docker image)
 ```
