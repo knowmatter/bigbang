@@ -38,6 +38,7 @@ for p in files:
 # T0 snippets in the README (every ```yaml block that is a T0)
 import re
 readme = open(os.path.join(REPO, "README.md"), encoding="utf-8").read()
+readme = re.sub(r"^> ?", "", readme, flags=re.M)   # blockquoted examples are checked too
 for i, block in enumerate(re.findall(r"```yaml\n(.*?)```", readme, re.S), 1):
     doc = yaml.safe_load(block)
     if isinstance(doc, dict) and doc.get("bigbang") == 1:
