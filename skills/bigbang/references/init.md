@@ -55,11 +55,12 @@ Drafts a T0.yaml so trying bigbang takes two commands: `/bigbang init` and then 
    - where the T0 was written;
    - what was found: the number of sources and, for a wiki page, the pages read;
    - what the user should check or fill in: TODOs, links that didn't resolve, anything you were unsure about;
+   - one line naming the kinds of sources the T0 doesn't have yet, only those that are missing, e.g. "Not in the T0 yet: wiki or docs, shared libraries, monitoring links. Add them if you have them.";
    - this question:
 
      > Run bigbang now, or edit the T0 first?
 
-   Leave out how you worked, e.g. that the schema check passed, that you are writing the summary, or how you read the command. If they want to run it, do the bigbang on this T0.
+   Leave out how you worked, e.g. that the schema check passed, that you are writing the summary, or how you read the command. If they want to run it, run bigbang on this T0.
 
 ## From a repo URL
 

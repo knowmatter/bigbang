@@ -209,7 +209,11 @@ Next: open ${TOOLS[tool].name} in ${rel === "." ? "this folder" : rel} and start
 whatever describes your project best:
 ${INIT_EXAMPLES}
 
-That drafts a T0.yaml for you to check. Then build the knowledge base:
+That drafts a T0.yaml, the list of sources bigbang reads. Check it and add
+what's missing: other repos, wikis, API specs, deployment configs.
+One repository is enough to try it, but more sources give better answers.
+
+Then build the knowledge base:
   /bigbang <name>`);
 }
 
