@@ -12,7 +12,7 @@ https://github.com/user-attachments/assets/13651d1e-07ba-4a8f-a208-9dc01799d5a1
 
 **See a real one:** [bigbang-kb/demo-online-boutique](https://github.com/bigbang-kb/demo-online-boutique) holds the knowledge base and assistant that bigbang generated from Google's Online Boutique, with the knowledge base pages exactly as bigbang wrote them. Read it on GitHub, or clone it and ask `/online-boutique` questions.
 
-**Contents:** [What are bigbang, gravity and universe?](#what-are-bigbang-gravity-and-universe) · [How to try it](#how-to-try-it) · [Install and use universe](#install-and-use-universe) · [Install and use bigbang](#install-and-use-bigbang) · [What it looks like](#what-it-looks-like) · [What you get](#what-you-get-after-bigbang) · [Using it across a company](#using-bigbang-across-a-company) · [Safety and privacy](#safety-and-privacy) · [Troubleshooting](#troubleshooting) · [Roadmap](#roadmap) · [Contributing](#contributing)
+**Contents:** [What are bigbang, gravity and universe?](#what-are-bigbang-gravity-and-universe) · [How to try it](#how-to-try-it) · [Install and use universe](#install-and-use-universe) · [Install and use bigbang](#install-and-use-bigbang) · [What it looks like](#what-it-looks-like) · [What you get](#what-you-get-after-bigbang) · [Using it across a company](#using-bigbang-across-a-company) · [Safety and privacy](#safety-and-privacy) · [Troubleshooting](#troubleshooting) · [Documentation](#documentation) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
 ---
 
@@ -116,7 +116,7 @@ Open http://127.0.0.1:4100. **The page is empty for now:** your first project's 
 
 - [`universe/.env.example`](universe/.env.example) lists every setting: other model providers' keys (OpenAI, or a local model through Ollama), the model, whether agents may read source code, the question log, and team mode. Add the ones you need to your `.env`, one `NAME=value` per line.
 - `-v universe-data:/data` keeps the agents, conversations and knowledge in a volume, so they survive updates. `127.0.0.1:` keeps universe reachable from this machine only.
-- **Universe on another port or another machine?** bigbang looks for it at http://127.0.0.1:4100. Otherwise, set `BIGBANG_UNIVERSE_URL` (e.g. `http://127.0.0.1:4200` or `https://universe.example.com`) before you start your AI tool, because bigbang publishes from your AI tool's shell. For a universe in shared mode, also set `BIGBANG_UNIVERSE_TOKEN` to its publish token. To publish by hand instead: `npx bigbang-kb announce --all --url <address>`.
+- **Universe on another port or another machine?** bigbang finds universe on its own only at http://127.0.0.1:4100. Anywhere else, set the `BIGBANG_UNIVERSE_URL` environment variable before you start your AI tool: [Connect bigbang to universe](docs/connect-universe.md) shows how, on Windows, macOS and Linux.
 - Updates, backups, building it yourself with docker compose, and running it for a team: see the [universe README](universe/README.md).
 
 Universe is now running. Leave it running, and go on to install bigbang.
@@ -207,7 +207,7 @@ sources:
     app: ../my-app
 ```
 
-That's enough to start, but the more the T0 lists (other repos, wikis, API specs, environments, log and monitoring systems), the more complete the knowledge base. To add them, see [T0 configuration](docs/t0.md), the commented [template](skills/bigbang/T0.yaml), or a [large-project example](skills/bigbang/examples/large-project.T0.yaml) with ~100 repos, several environments and live log systems.
+That's enough to start, but the more the T0 lists (other repos, wikis, API specs, environments, log and monitoring systems), the more complete the knowledge base. To add them, see [T0 configuration](docs/t0.md), which describes every setting, the commented [template](skills/bigbang/T0.yaml), or a [large-project example](skills/bigbang/examples/large-project.T0.yaml) with ~100 repos, several environments and live log systems.
 
 > **Trying it out first?** Use a public demo project instead of your own. [Online Boutique](https://github.com/GoogleCloudPlatform/microservices-demo) is a demo shop of 12 microservices. Save this as `projects/online-boutique/T0.yaml`, and read `online-boutique` wherever the steps below say `my-project`:
 >
@@ -262,6 +262,8 @@ To read the pages yourself, open `projects/my-project/knowledgebase/index.md`, o
 ```
 
 gravity finds what changed since the last run, in the sources and in the T0, and rewrites only the affected pages. It adds a plain-language entry to `changelog.md` describing what changed in the project, and publishes the update to universe when it's running. Notes your team adds to pages inside `<!-- human -->…<!-- /human -->` blocks are always kept.
+
+All the options, e.g. `--dry-run` to see the plan first, are in [Commands](docs/commands.md#gravity).
 
 You don't have to remember to check. The project assistant can compare the knowledge base with its git sources, and tells you when it is behind for what you asked about.
 
@@ -422,10 +424,17 @@ Details are in [`references/safety.md`](skills/bigbang/references/safety.md).
 ## Troubleshooting
 
 - **The project assistant doesn't show up.** Some tools only load skills at startup. Restart your tool or start a new session, then try `/<project>` again.
-- **The project's agent doesn't show up in universe.** Check that universe is running at http://127.0.0.1:4100 on the same machine, then run `npx bigbang-kb announce --all` in the knowledge hub. If universe uses another port or runs on a server, set `BIGBANG_UNIVERSE_URL` to its address, plus `BIGBANG_UNIVERSE_TOKEN` when it's in shared mode, and start your AI tool again so bigbang sees them (see the [universe README](universe/README.md#deployment-modes)).
+- **The project's agent doesn't show up in universe.** Check that universe is running at http://127.0.0.1:4100 on the same machine, then run `npx bigbang-kb announce --all` in the knowledge hub. If universe uses another port or runs on a server, bigbang needs its address: see [Connect bigbang to universe](docs/connect-universe.md).
 - **The knowledge base says something wrong.** Add a correction to the T0, e.g. under `notes` for that source, and run `/gravity <project>`. Corrections in the T0 always win over what bigbang inferred. Or add a note to the page inside `<!-- human -->…<!-- /human -->`, which every update keeps.
 - **A run was interrupted.** Run the same command again. bigbang and gravity record their progress and carry on where they stopped.
 - **A run takes too long.** Set `knowledgebase.depth: quick`, or narrow what is read with `include`/`exclude` on a source.
+
+## Documentation
+
+- [T0 configuration](docs/t0.md): every setting, with examples
+- [Connect bigbang to universe](docs/connect-universe.md): the universe address and token, and what to do when a project doesn't show up
+- [Commands](docs/commands.md): `/bigbang`, `/gravity`, `npx bigbang-kb` and environment variables
+- [Universe](universe/README.md): running it, its settings, models, backups and team mode
 
 ## Roadmap
 
@@ -465,7 +474,7 @@ skills/bigbang/
 skills/gravity/
 ├── SKILL.md                  the /gravity skill: usage and steps
 └── references/               change detection, page impact, scheduling
-docs/t0.md                    T0 configuration: what a T0 can hold
+docs/                         T0 configuration, connecting to universe, commands
 projects/sample/              example T0 and the output layout (skeleton)
 bin/cli.js, package.json      the npx bigbang-kb installer and announce (no dependencies)
 scripts/                      checks run by CI: T0 files, the sample knowledge base, links, the installer

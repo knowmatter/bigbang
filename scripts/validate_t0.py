@@ -35,14 +35,16 @@ files = sorted(
 for p in files:
     check(os.path.relpath(p, REPO).replace(os.sep, "/"), yaml.safe_load(open(p, encoding="utf-8")), True)
 
-# T0 snippets in the README (every ```yaml block that is a T0)
+# T0 snippets in the README and docs/ (every ```yaml block that is a T0)
 import re
-readme = open(os.path.join(REPO, "README.md"), encoding="utf-8").read()
-readme = re.sub(r"^> ?", "", readme, flags=re.M)   # blockquoted examples are checked too
-for i, block in enumerate(re.findall(r"```yaml\n(.*?)```", readme, re.S), 1):
-    doc = yaml.safe_load(block)
-    if isinstance(doc, dict) and doc.get("bigbang") == 1:
-        check(f"README.md yaml block {i}", doc, True)
+for p in [os.path.join(REPO, "README.md")] + sorted(glob.glob(os.path.join(REPO, "docs", "*.md"))):
+    text = open(p, encoding="utf-8").read()
+    text = re.sub(r"^> ?", "", text, flags=re.M)   # blockquoted examples are checked too
+    name = os.path.relpath(p, REPO).replace(os.sep, "/")
+    for i, block in enumerate(re.findall(r"```yaml\n(.*?)```", text, re.S), 1):
+        doc = yaml.safe_load(block)
+        if isinstance(doc, dict) and doc.get("bigbang") == 1:
+            check(f"{name} yaml block {i}", doc, True)
 
 # Schema tests: documents that must be valid, and ones that must not
 base = {"bigbang": 1, "project": "MyProject", "sources": {"project": {"app": "../my-app"}}}
