@@ -1,6 +1,8 @@
 # bigbang
 
-**Turn your AI tool into an expert on your systems.**
+**The answers are in your code. Let the whole company ask.**
+
+bigbang reads a project's repos, docs and configs, and builds a knowledge base with sources. universe gives every project its own AI agent, so anyone can ask in the browser. Open source, and you run it yourself.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
