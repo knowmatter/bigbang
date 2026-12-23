@@ -4,9 +4,9 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-**See it in one minute:**
+**See bigbang and universe in two minutes:**
 
-https://github.com/user-attachments/assets/13651d1e-07ba-4a8f-a208-9dc01799d5a1
+https://github.com/user-attachments/assets/66b9b296-3c7b-4f3c-9ddd-13b07a84c83e
 
 > **Status: early stage.** bigbang has been tested end to end in Claude Code and GitHub Copilot; OpenAI Codex and Cursor are untested so far. Universe has had its first release (0.1.0). Try it, break it and tell us what happened. See the [roadmap](#roadmap).
 
