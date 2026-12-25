@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import { escapeRe, glob, isFile, readJson, writeJson } from "./util.mjs";
 import { listFiles, splitLines } from "./files.mjs";
 import { runDir } from "./packets.mjs";
-import { REQUIRED_PAGES, citationsOf } from "./verify.mjs";
+import { claimKey } from "./claims.mjs";
+import { REQUIRED_PAGES, citationsOf, covers, normalWords } from "./verify.mjs";
 
 export const pagePlanFile = (dirs) => path.join(dirs.notes, "page-plan.md");
 export const unusedFile = (dirs) => path.join(dirs.notes, "left-out.md");
@@ -20,7 +21,7 @@ export const LEFT_BATCH = 40;
 // The pages that differ per project: components, APIs, databases
 
 const REF = /\[([a-z0-9][a-z0-9_-]*):([^\]\n]+)\]/g;
-const clean = (p) => p.trim().replace(/#.*$/, "").replace(/^\.\//, "").replace(/\/+$/, "") || ".";
+const clean = (p) => path.posix.normalize(p.trim().replace(/#.*$/, "") || ".").replace(/\/+$/, "") || ".";
 const under = (file, place) => place === "." || file === place || file.startsWith(place + "/");
 
 /**
@@ -82,8 +83,8 @@ export function pageOrder(planned) {
  */
 export function collectNotes({ dirs, plan, claims, verdicts }) {
   const notes = [];
-  const compared = (claims?.items ?? []).filter((i) => i.type === "check" || i.type === "conflict").map((i) => i.question);
-  const refsOf = (text) => citationsOf(text).filter((c) => c.id !== "T0").map((c) => ({ id: c.id, path: c.path }));
+  const compared = new Set((claims?.items ?? []).map((i) => i.key).filter(Boolean));
+  const refsOf = (text) => citationsOf(text).filter((c) => c.id !== "T0").map((c) => ({ ...c, path: clean(c.path) }));
   for (const id of Object.keys(plan.sources)) {
     const dir = path.join(dirs.notes, id);
     if (!fs.existsSync(dir)) continue;
@@ -95,7 +96,7 @@ export function collectNotes({ dirs, plan, claims, verdicts }) {
         const claim = text.match(/^\W*(CHECK|CONFLICT)\W+(.+)$/);
         if (claim) {
           last = null;
-          if (compared.some((q) => q.includes(claim[2].slice(0, 300)))) continue;
+          if (compared.has(claimKey(claim[2]))) continue;
           notes.push({ source: id, text: `NOT COMPARED YET, look at the code before you use it: ${claim[2]}`, refs: refsOf(text) });
           continue;
         }
@@ -148,7 +149,8 @@ export function assignNotes({ notes, planned, order, plan }) {
   const out = new Map(order.map((p) => [p, []]));
   for (const { page, places } of planned) {
     const slug = path.posix.basename(page, ".md");
-    const names = [...new Set([slug, ...places.map((p) => (p.path === "." ? p.id : path.posix.basename(p.path).replace(/\.\w+$/, "")))])].filter((n) => n.length > 3 && !GENERIC.has(n.toLowerCase()));
+    // A folder is named after what it holds. A file often isn't: README.md, values.yaml.
+    const names = [...new Set([slug, ...places.filter((p) => !/\.\w+$/.test(p.path) || p.path === ".").map((p) => (p.path === "." ? p.id : path.posix.basename(p.path)))])].filter((n) => n.length > 3 && !GENERIC.has(n.toLowerCase()));
     const named = names.length ? new RegExp(`(?<![\\w-])(?:${names.map((n) => escapeRe(n).replace(/[-_]/g, "[-_ ]")).join("|")})(?![\\w-])`, "i") : null;
     const isComponent = page.startsWith("components/");
     out.set(page, notes.filter((n) => n.refs.some((r) => (isComponent ? owner(r) === page : places.some((p) => p.id === r.id && under(r.path, p.path)))) || named?.test(plain(n.text))));
@@ -164,14 +166,33 @@ export function assignNotes({ notes, planned, order, plan }) {
   return out;
 }
 
-/** Split a page's notes into parts of at most `max` characters, sources kept together. */
-export function splitParts(notes, max) {
+/**
+ * The notes of a page as lines. What an earlier page already says comes last, under
+ * that page's name: here a link is often enough. Nothing is left out or shortened.
+ */
+export function noteLines({ notes, pages, page }) {
+  // A component's own page comes first: that is where the details are.
+  const others = [...pages].filter(([p]) => p !== page).map(([p, { text }]) => ({ page: p, cites: citationsOf(text) }))
+    .sort((a, b) => b.page.includes("/") - a.page.includes("/"));
+  const fresh = [];
+  const told = new Map();
+  for (const n of notes) {
+    const own = citationsOf(n.text);
+    const on = n.verdict || !own.length ? null : others.find((o) => own.every((r) => o.cites.some((c) => covers(c, r))));
+    if (on) told.set(on.page, [...(told.get(on.page) ?? []), n.text]);
+    else fresh.push(n.text);
+  }
+  return [...fresh, ...[...told].flatMap(([p, l]) => [`Already on ${p}. Link to it, and repeat only what a reader needs here:`, ...l])];
+}
+
+/** Split lines into parts of at most `max` characters. */
+export function splitParts(lines, max) {
   const parts = [[]];
   let used = 0;
-  for (const n of notes) {
-    if (used + n.text.length + 3 > max && parts[parts.length - 1].length) { parts.push([]); used = 0; }
-    parts[parts.length - 1].push(n);
-    used += n.text.length + 3;
+  for (const l of lines) {
+    if (used + l.length + 1 > max && parts[parts.length - 1].length) { parts.push([]); used = 0; }
+    parts[parts.length - 1].push(l);
+    used += l.length + 1;
   }
   return parts;
 }
@@ -195,30 +216,66 @@ export function pageSpec(page) {
 // ---------------------------------------------------------------------------
 // Progress
 
-export const writingProgress = (dirs) => readJson(progressFile(dirs), { shown: {}, done: [] });
+export const writingProgress = (dirs) => readJson(progressFile(dirs), { done: [], open: null });
 
 /**
- * The next part of a page's notes, or the page that must be written first.
- * parts(page) returns its parts. Returns {page, part, parts, exists}, {write: page} or {finished: true}.
+ * The next part of a page's notes, or the page that must be written first. The parts of
+ * the open page are kept, so that nothing gets lost when other pages change meanwhile.
+ * Returns {page, part, of, lines, exists}, {write: page} or {finished: true}.
  */
-export function nextPage({ dirs, order, exists, parts, again }) {
+export function nextPage({ dirs, order, exists, lines, room, again }) {
   const p = writingProgress(dirs);
-  if (again) {
-    const page = p.current;
-    if (page) { p.shown[page] = Math.max(0, (p.shown[page] ?? 1) - 1); p.done = p.done.filter((x) => x !== page); }
+  const show = () => {
+    const { page, parts, at } = p.open;
+    p.done = p.done.filter((x) => x !== page);
+    if (at + 1 >= parts.length) p.done.push(page);
+    writeJson(progressFile(dirs), p);
+    return { page, part: at, of: parts.length, lines: parts[at], exists: exists(page) };
+  };
+  if (p.open && again) {
+    p.open.parts.splice(p.open.at, 1, ...splitParts(p.open.parts[p.open.at], room(p.open.page)));
+    return show();
   }
+  if (p.open && p.open.at + 1 < p.open.parts.length) { p.open.at++; return show(); }
   for (const page of order) {
     if (p.done.includes(page) && exists(page)) continue;
     if (p.done.includes(page)) return { write: page };
-    const all = parts(page);
-    const part = p.shown[page] ?? 0;
-    p.shown[page] = part + 1;
-    p.current = page;
-    if (part + 1 >= all.length) p.done.push(page);
-    writeJson(progressFile(dirs), p);
-    return { page, part, parts: all, exists: exists(page) };
+    p.open = { page, parts: splitParts(lines(page), room(page)), at: 0 };
+    return show();
   }
   return { finished: true };
+}
+
+// ---------------------------------------------------------------------------
+// The questions a team asks
+
+export const teamFile = (dirs) => path.join(dirs.notes, "team-questions.md");
+
+/** The questions in references/knowledgebase.md, as Map("Q1" → text). */
+export const teamQuestions = () => new Map([...pageSpec("open-questions.md").matchAll(/^- \*\*(Q\d+)\*\* (.+)$/gm)].map((m) => [m[1], m[2]]));
+
+/** Each question is answered on a page, listed as open, or doesn't matter here. Returns problems. */
+export function checkTeamQuestions({ dirs, pages, items }) {
+  const all = teamQuestions();
+  const said = new Map();
+  if (isFile(teamFile(dirs))) for (const l of splitLines(fs.readFileSync(teamFile(dirs), "utf8"))) {
+    const m = l.match(/^\W*(Q\d+)\W+(answered|open|not relevant)\b[\s:,.–—-]*(.*)$/i);
+    if (m) said.set(m[1].toUpperCase(), { how: m[2].toLowerCase(), rest: m[3].trim() });
+  }
+  const missing = [...all.keys()].filter((q) => !said.has(q));
+  const problems = missing.length ? [`no line for ${missing.join(", ")}. The questions are under open-questions.md in references/knowledgebase.md`] : [];
+  for (const [q, { how, rest }] of said) {
+    if (!all.has(q)) continue;
+    if (how === "answered") {
+      const named = [...rest.matchAll(/[\w./-]+\.md\b/g)].map((m) => m[0].replace(/^\.\//, ""));
+      if (!named.length) problems.push(`${q}: name the page that answers it`);
+      else for (const n of named) if (!pages.has(n)) problems.push(`${q}: ${n} doesn't exist`);
+    } else if (how === "open") {
+      const title = normalWords(rest);
+      if (title.length < 8 || !items.some((i) => normalWords(i).includes(title))) problems.push(`${q}: write open "<title>", with the title of its item on open-questions.md`);
+    } else if (rest.length < 10) problems.push(`${q}: say why it doesn't matter for this project`);
+  }
+  return problems;
 }
 
 // ---------------------------------------------------------------------------

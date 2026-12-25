@@ -13,7 +13,7 @@ import { DEFAULT_CHARS, loadPlan, nextPacket, readingStatus, skipFiles, updatePl
 import { formatSearch, openFile, readOpened, readSearches, search } from "./lib/search.mjs";
 import { BATCH, collectClaims, loadClaims, readVerdicts, verdictFile } from "./lib/claims.mjs";
 import { REQUIRED_PAGES, checkHtml, checkJudged, checkListed, checkManifest, checkPages, checkQuestions, checkWording, readPages, readQuestions, readingBlock, receiptFile, writeReadingBlock, writeReceipt } from "./lib/verify.mjs";
-import { LEFT_BATCH, assignNotes, collectNotes, leftovers, nextPage, pageHints, pageOrder, pagePlanFile, pageSpec, readPagePlan, splitParts, unusedFile, writingProgress } from "./lib/writing.mjs";
+import { LEFT_BATCH, assignNotes, checkTeamQuestions, collectNotes, leftovers, nextPage, noteLines, pageHints, pageOrder, pagePlanFile, pageSpec, readPagePlan, splitParts, teamFile, unusedFile, writingProgress } from "./lib/writing.mjs";
 import { redactLines } from "./lib/redact.mjs";
 
 const HELP = `bigbang's script. Run it with node from the hub or the project folder.
@@ -245,8 +245,8 @@ function sayPacket(p, source, packet, o, plan, status) {
   out.push("--- end of the packet ---",
     `Write your notes to ${show(packet.file)}:`,
     `- For every file above, the facts a page would need, each with its line: "- Starts on port 8080 [${source.id}:src/main.ts#L12]". A file without any: "- [${source.id}:<path>]: nothing relevant".`,
-    docs ? '- "CHECK: <claim> [place]" for each claim in a document that code or config can confirm or refute: supported versions and features, defaults, ports, encryption, limits, who may do what.' : null,
-    '- "CONFLICT: <what disagrees> [place] [place]" when two places say different things.',
+    docs ? '- "CHECK: <claim> [place]" for each claim in a document that code or config can confirm or refute: supported versions and features, defaults, ports, encryption, limits, who may do what. Not for what you read in code or config: that is a fact.' : null,
+    '- "CONFLICT: <what disagrees> [place] [place]" when two places can\'t both be true. You will be asked to settle each one, so don\'t mark places that agree or two things that are simply different.',
     `If your tool cut this output, run: ${nextCommand(p, o)} --again --max-chars 8000`,
     `Then run: ${nextCommand(p, o)}`);
   const others = Object.entries(status).filter(([id, s]) => id !== source.id && s.left);
@@ -262,11 +262,14 @@ function sayClaims(p, claims, open) {
       `${item.id}: ${item.question}${problem ? `\n  Your verdict ${problem}.` : ""}`,
       ...item.places.map((pl) => `  [${pl.at}]${pl.text ? ` ${pl.text}` : ""}`),
     ]), "",
-    `Look each one up with ${p.command('search "<words>"')} and ${p.command("open <id>:<path>#L10-L80")}. The code and config decide; a comment or another document doesn't.`,
+    `Look each one up with ${p.command('search "<words>"')} and ${p.command("open <id>:<path>#L10-L80")}. The code and config decide; a comment or another document doesn't. What a setting does is in the code that reads it: search its name there. Taking a setting away can also switch something on.`,
+    "- contradiction: both can't be true. Also when you can tell which side is right, or can explain the difference: the wrong side still needs a fix.",
+    "- fine: both can be true, or nothing in the sources speaks against it. Also questions about the outside world, such as whether a version is the newest.",
+    "- unsure: two sides disagree, you looked in the code, and it doesn't tell which is right. Someone in the team could.",
     `Add one line per claim to ${show(verdictFile(p.dirs))}:`,
     "  C1: contradiction [docs:returns.md#L8] [shop:src/returns.ts#L40] The guide says 30 days; the code allows 14.",
     "  C2: fine [shop:src/config.ts#L12] The setting is built from a prefix.",
-    "  C3: unsure <why the sources don't settle it>",
+    "  C3: unsure [shop:src/returns.ts#L52] <what the code shows, and what it doesn't settle>",
     `Then run: ${p.command("next")}`);
   return 0;
 }
@@ -304,23 +307,24 @@ function sayWriting(p, { ready, plan, claims, verdicts, max, again }) {
   const order = pageOrder(planned.pages);
   const assigned = assignNotes({ notes, planned: planned.pages, order, plan });
   // Everything that is handed out counts, or the AI's tool cuts off the end.
-  const parts = (page) => {
+  const room = (page) => Math.max(3000, max - pageSpec(page).length - 1500);
+  const lines = (page) => {
     const facts = assigned.get(page);
-    const lines = [...known(p, page, pages), ...(facts.length ? ["Your notes for this page:"] : [])].map((text) => ({ text }));
-    return splitParts([...lines, ...facts], Math.max(3000, max - pageSpec(page).length - 1500));
+    return [...known(p, page, pages), ...(facts.length ? ["Your notes for this page:", ...noteLines({ notes: facts, pages, page })] : [])];
   };
-  const n = nextPage({ dirs, order, exists: (page) => pages.has(page), parts, again });
+  const n = nextPage({ dirs, order, exists: (page) => pages.has(page), lines, room, again });
 
   if (n.write) {
     say(`${n.write} doesn't exist yet: write ${show(path.join(dirs.kb, n.write))} first.`, `To see its notes again: ${p.command("next")} --again`, `When it is written: ${p.command("next")}`);
     return 1;
   }
   if (n.page) {
-    const many = n.parts.length > 1;
-    const lastPart = n.part + 1 >= n.parts.length;
-    say(`Page ${order.indexOf(n.page) + 1} of ${order.length}: ${n.page}${many ? `, notes part ${n.part + 1} of ${n.parts.length}` : ""}`, "",
+    const lastPart = n.part + 1 >= n.of;
+    const size = n.lines.reduce((k, l) => k + l.length + 1, n.part === 0 ? pageSpec(n.page).length : 0);
+    say(`Page ${order.indexOf(n.page) + 1} of ${order.length}: ${n.page}${n.of > 1 ? `, notes part ${n.part + 1} of ${n.of}` : ""}`,
+      `Read all of it, about ${Math.ceil(size / 1000)},000 characters: don't cut it with head, tail or cut, or facts won't reach the page.`, "",
       n.part === 0 ? [pageSpec(n.page), ""] : null,
-      n.parts[n.part].length ? [...n.parts[n.part].map((x) => x.text), ""] : null,
+      n.lines.length ? [...n.lines, ""] : null,
       "--- end of the notes ---",
       !lastPart ? `More notes for this page follow. Run: ${p.command("next")}` : [
         `${n.exists ? "The page exists: add what these notes have and it doesn't." : `Now write ${show(path.join(dirs.kb, n.page))}, with your file-writing tool. updated: ${new Date().toISOString().slice(0, 10)}`}`,
@@ -328,16 +332,17 @@ function sayWriting(p, { ready, plan, claims, verdicts, max, again }) {
         "- The notes are short: use search and open for the details this page needs.",
         "- Never write that something wasn't checked. Check it. If no source answers it, search in at least two ways, and keep it for open-questions.md.",
         n.page === "open-questions.md" ? `- Only list contradictions you judged to be one. For one you found while writing, first add a line to ${show(verdictFile(dirs))}: X1: contradiction [place] [place] <why both can't be true>` : null,
+        n.page === "open-questions.md" ? `- Go through the questions a team asks, above. Search for each answer first: if you find it, add it to the page it belongs to. Then write ${show(teamFile(dirs))}, one line per question.` : null,
         `Then run: ${p.command("next")}`]);
     return 0;
   }
 
   const { left } = leftovers({ dirs, notes, pages });
   if (left.length) {
-    const blocks = left.slice(0, LEFT_BATCH).map((e) => ({ text: [`[${e.file}]`, ...e.facts.slice(0, 3).map((f) => `  ${f.replace(/\s+/g, " ").slice(0, 220)}`), ...(e.facts.length > 3 ? [`  … and ${e.facts.length - 3} more in your notes`] : [])].join("\n") }));
+    const blocks = left.slice(0, LEFT_BATCH).map((e) => [`[${e.file}]`, ...e.facts.slice(0, 3).map((f) => `  ${f.replace(/\s+/g, " ").slice(0, 220)}`), ...(e.facts.length > 3 ? [`  … and ${e.facts.length - 3} more in your notes`] : [])].join("\n"));
     const batch = splitParts(blocks, Math.max(3000, max - 1500))[0];
     say(`All pages are written. ${plural(left.length, "file")} with facts in your notes ${left.length === 1 ? "is" : "are"} cited on no page${left.length > batch.length ? `. The first ${batch.length}` : ""}:`, "",
-      ...batch.map((b) => b.text), "",
+      ...batch, "",
       "For each file: add the facts someone would look for to the page they belong to, with the citation. Think of the people who run, change, support or sell this.",
       `For the rest, add a line to ${show(unusedFile(dirs))}: "[shop:src/x.ts] <why no reader would look for it>". One line may name several files or a glob.`,
       `Then run: ${p.command("next")}`);
@@ -388,13 +393,14 @@ function runChecks(p, { final }) {
         else if (!hasSummary(dirs, id)) errors.push(`${show(path.join(dirs.notes, `${id}.md`))} is missing. Run: ${p.command("next")}`);
         if (r.must > 10 && r.nothing > r.must / 2) warnings.push(`the notes say "nothing relevant" for ${r.nothing} of the ${r.must} files of ${id}. Say so in your report`);
       }
-      const claims = loadClaims(dirs);
+      // Also what was noted after the first comparison.
+      const claims = loadClaims(dirs) && collectClaims({ sources: ready, t0, dirs });
       if (!claims) errors.push(`the claims haven't been compared yet. Run: ${p.command("next")}`);
       else {
         const { verdicts, open } = readVerdicts(dirs, claims);
         if (open.length) errors.push(`${plural(open.length, "claim")} without a complete verdict: ${open.slice(0, 8).map((x) => x.item.id).join(", ")}. Run: ${p.command("next")}`);
         const count = (v) => [...verdicts.values()].filter((x) => x.verdict === v).length;
-        compared = { items: claims.items.length, contradictions: count("contradiction"), unsure: count("unsure") };
+        compared = { items: claims.items.length, contradictions: count("contradiction"), unsure: count("unsure"), dropped: claims.dropped };
         judged = { claims, verdicts };
         // Every page was written with its notes in view, and no fact was dropped silently.
         const planned = readPagePlan({ dirs, sources: ready, t0 });
@@ -431,7 +437,10 @@ function runChecks(p, { final }) {
     ];
     const found = checkQuestions({ text: pages.get("open-questions.md").text, searches, seenFiles, notRead });
     // Knowledge bases from before this check have questions without searches.
-    if (judged) { const all = { text: pages.get("open-questions.md").text, ...judged }; found.push(...checkListed(all), ...checkJudged(all)); }
+    if (judged) { const all = { text: pages.get("open-questions.md").text, ...judged }; found.push(...checkListed(all), ...checkJudged(all));
+      const q = readQuestions(all.text);
+      errors.push(...checkTeamQuestions({ dirs, pages, items: [...(q.Contradictions ?? []), ...(q.Unknown ?? [])] }).map((x) => `${show(teamFile(dirs))}: ${x}`));
+    }
     if (updating) warnings.push(...found.map((x) => `${x.page}: ${x.message}`)); else add(found);
   }
   add(checkWording(pages));

@@ -279,10 +279,25 @@ What the team should settle or write down. Start with a sentence for non-technic
 
 - **Contradictions:** two places in the sources disagree. Cite both sides, say which one the code or config supports, and what needs fixing. Every claim with the verdict `contradiction` is here, and nothing else: for one you find while writing, first add a verdict to `.bigbang/notes/compare.md` as `X1: contradiction [place] [place] <why both can't be true>`.
 - **Not a contradiction:** two programs or environments with their own settings, an old and a new way that both still work, or a detail that one place leaves out. If it matters, it belongs on the page of that component.
-- **Unknown:** something a reader needs that no source answers. **Search first, in at least two ways, and open what looks like an answer.** End the item with `Searched: "…", "…"`, the words exactly as you searched them. Claims with the verdict `unsure` belong here too. If the search finds the answer, it isn't a question: put the answer on its page.
+- **Unknown:** something a reader needs, that someone in the team could answer, and that no source answers. **Search first, in at least two ways, and open the code that uses it.** Documents are often silent where the code isn't. End the item with `Searched: "…", "…"`, the words exactly as you searched them. Claims with the verdict `unsure` belong here too. If the search finds the answer, it isn't a question: put the answer on its page.
 - **Not read:** sources that failed, and material left out that could matter, such as files over the reading limit.
 - Name who could answer, if the owners are known.
-- **Not here:** what is missing from bigbang's own setup, such as "the T0 has no environments". Say that in the report.
+- **Not here:** what is missing from bigbang's own setup, such as "the T0 has no environments": say that in the report. And questions nobody in the team would ask, such as whether a version is the newest one.
+
+The questions a team asks. For each one, look for the answer with a search, and write a line in `.bigbang/notes/team-questions.md`: `Q1: answered operations.md` when a page says it, with a citation; `Q1: open "<title>"` when it is an item on this page; or `Q1: not relevant, <why>`.
+
+- **Q1** Which environments are there, and how does a change reach production?
+- **Q2** How do you roll back a release?
+- **Q3** Which database or store does production use, and what survives a restart?
+- **Q4** How are the data backed up, and how are changes to their structure made?
+- **Q5** How does the team notice that something is broken: alerts, dashboards, health checks, logs?
+- **Q6** Who owns it, and who is called when it breaks?
+- **Q7** How do users, services and the pipelines log in, and who grants access?
+- **Q8** Where do secrets and certificates come from, and how are they renewed?
+- **Q9** Which personal data are stored or logged, where, and for how long?
+- **Q10** Which outside systems does it depend on, and what happens when one of them fails?
+- **Q11** Where does outside input reach a database query, a command or a file path, and is it checked first?
+- **Q12** What can customers do and not do: features, limits, supported versions?
 
 This page is valuable: it tells the team what to document.
 

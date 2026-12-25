@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseDocument, stringify } from "../vendor/yaml.mjs";
-import { UserError, isDir, isFile, toPosix } from "./util.mjs";
+import { UserError, isDir, isFile, readJson, toPosix } from "./util.mjs";
 
 const SCHEMA = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "t0.schema.json");
 
@@ -46,6 +46,9 @@ export function locateT0(arg, cwd = process.cwd()) {
   if (!hub) throw new UserError("no T0.yaml here and no projects/ folder above. Give the path to a T0.yaml");
   const names = listProjects(hub);
   if (names.length === 1) return path.join(hub, "projects", names[0], "T0.yaml");
+  // Several projects, but a run is going on in only one: it is about that one.
+  const busy = names.filter((n) => ["in-progress", "updating"].includes(readJson(path.join(hub, "projects", n, ".bigbang", "state.json"), null)?.status));
+  if (busy.length === 1) return path.join(hub, "projects", busy[0], "T0.yaml");
   throw new UserError(`which project? ${names.join(", ")}`);
 }
 

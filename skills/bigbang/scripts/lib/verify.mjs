@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { UserError, isDir, isFile, lfHash, readJson, sha256, writeJson, writeText } from "./util.mjs";
 import { parseYaml } from "./t0.mjs";
-import { listFiles, readSourceFile, splitLines } from "./files.mjs";
+import { classify, listFiles, readSourceFile, splitLines } from "./files.mjs";
 import { normalizeQuery } from "./search.mjs";
 
 export const REQUIRED_PAGES = [
@@ -144,6 +144,8 @@ const start = (item) => `"${item.replace(/\s+/g, " ").slice(0, 70)}…"`;
  * searches: [{q, files, top}]; seenFiles: Set of "<id>:<path>" that were read or opened;
  * notRead: what the script knows wasn't read.
  */
+const ANSWERS = new Set(["entry", "route", "model", "code", "config", "deploy", "ci", "build", "migration"]);
+
 export function checkQuestions({ text, searches, seenFiles, notRead = [] }) {
   const problems = [];
   const add = (message) => problems.push({ page: "open-questions.md", message });
@@ -163,9 +165,20 @@ export function checkQuestions({ text, searches, seenFiles, notRead = [] }) {
     if (never.length) { add(`${start(item)}: no search for ${never.map((t) => `"${t}"`).join(", ")} was run`); continue; }
     const hits = terms.flatMap((t) => log.get(t).top ?? []);
     if (hits.length && !hits.some((f) => seenFiles.has(f))) add(`${start(item)}: your searches found files you haven't opened, e.g. ${hits.slice(0, 2).join(", ")}. Look there first`);
+    else {
+      // Documents often don't have the answer; the code that uses a thing usually does.
+      const unopened = [...new Set(terms.flatMap((t) => (log.get(t).top ?? []).filter((f) => ANSWERS.has(classify(f.slice(f.indexOf(":") + 1), []))).slice(0, 3)))].filter((f) => !seenFiles.has(f));
+      if (unopened.length) add(`${start(item)}: your searches found it in ${unopened.slice(0, 3).join(", ")}, which you haven't opened. The answer may be there`);
+    }
   }
   return problems;
 }
+
+/** Does citation c cover the place r cites: the same file, and lines that overlap? */
+export const covers = (c, r) => c.id === r.id && c.path === r.path && (!c.from || !r.from || (c.from <= (r.to ?? r.from) && (c.to ?? c.from) >= r.from));
+
+/** Only the words of a text, to compare titles. */
+export const normalWords = (text) => text.replace(/\[[^\]]*\]/g, " ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 const overlap = (c, ref) => {
   const m = ref.match(/^([^:]+):(.*?)(?:#L(\d+)(?:-L?(\d+))?)?$/);
@@ -297,7 +310,7 @@ export function readingBlock(reading, compared, facts) {
   }
   const over = Object.entries(reading).flatMap(([id, r]) => r.not_read.map((p) => `${id}/${p}`));
   if (over.length) out.push("", `**Not read, because the limit for one run was reached:** ${over.slice(0, 20).map((p) => `\`${p}\``).join(", ")}${over.length > 20 ? ` and ${over.length - 20} more` : ""}`);
-  if (compared) out.push("", `**Claims compared with the code and config:** ${compared.items}, of which ${compared.contradictions} ${compared.contradictions === 1 ? "is a contradiction" : "are contradictions"} and ${compared.unsure} couldn't be settled.`);
+  if (compared) out.push("", `**Claims compared with the code and config:** ${compared.items}, of which ${compared.contradictions} ${compared.contradictions === 1 ? "is a contradiction" : "are contradictions"} and ${compared.unsure} couldn't be settled.${compared.dropped ? ` The script found ${compared.dropped} more possible ones that weren't compared.` : ""}`);
   if (facts) out.push("", `**Facts noted while reading:** from ${facts.files} files. ${facts.leftOut ? `${facts.leftOut} of them ${facts.leftOut === 1 ? "is" : "are"} on no page, because a reader wouldn't look for what ${facts.leftOut === 1 ? "it says" : "they say"}.` : "All of them are cited on a page."}`);
   out.push("<!-- /bigbang:reading -->");
   return out.join("\n");

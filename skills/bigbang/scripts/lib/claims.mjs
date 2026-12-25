@@ -8,8 +8,7 @@ import { eachFile } from "./search.mjs";
 import { runDir } from "./packets.mjs";
 import { redactLines } from "./redact.mjs";
 
-const MAX_FOUND = 40;    // items found by code
-const MAX_NOTED = 40;    // items noted by the AI while reading
+const MAX_FOUND = 40;    // items found by code; what the AI notes has no limit
 export const BATCH = 15;
 
 const claimsFile = (dirs) => path.join(runDir(dirs), "claims.json");
@@ -249,17 +248,22 @@ function versions(files, sources) {
 // ---------------------------------------------------------------------------
 // What the AI noted while reading
 
+/** The words of a noted claim, without its places: they may be corrected later. */
+export const claimKey = (text) => text.replace(/\[[^\]]*(\]|$)/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+
 function noted(dirs, sources) {
   const items = [];
+  const number = (n) => parseInt(n, 10);
   for (const s of sources) {
     const dir = path.join(dirs.notes, s.id);
     if (!fs.existsSync(dir)) continue;
-    for (const f of fs.readdirSync(dir).filter((n) => /^\d+\.md$/.test(n)).sort()) {
+    for (const f of fs.readdirSync(dir).filter((n) => /^\d+\.md$/.test(n)).sort((a, b) => number(a) - number(b))) {
       for (const l of splitLines(fs.readFileSync(path.join(dir, f), "utf8"))) {
         const m = l.match(/^\W*(CHECK|CONFLICT)\W+(.+)$/);
         if (!m) continue;
         const refs = [...m[2].matchAll(/([a-z0-9][a-z0-9_-]*:[^\]\s,]+#L\d+(?:-L?\d+)?)/g)].map((r) => r[1]);
-        items.push({ type: m[1].toLowerCase(), source: s.id, question: m[1] === "CHECK" ? `The docs claim: ${m[2].slice(0, 300)} Does the code or config confirm it?` : `Noted while reading: ${m[2].slice(0, 300)} Which side does the code confirm?`, places: refs.map((at) => ({ at, text: "" })) });
+        const text = claimKey(m[2]);
+        items.push({ type: m[1].toLowerCase(), source: s.id, key: text, question: m[1] === "CHECK" ? `The docs claim: ${text} Does the code or config confirm it?` : `Noted while reading: ${text} Which side does the code confirm?`, places: refs.map((at) => ({ at, text: "" })) });
       }
     }
   }
@@ -269,25 +273,33 @@ function noted(dirs, sources) {
     .sort((a, b) => a.order - b.order);
 }
 
-/** Collect the claims once; they keep their ids for the rest of the run. */
+/**
+ * Collect the claims; they keep their ids for the rest of the run. What code finds is
+ * collected once. What the AI notes is all compared, also when it is noted later.
+ */
 export function collectClaims({ sources, t0, dirs }) {
   const saved = readJson(claimsFile(dirs), null);
-  if (saved) return saved;
-  const files = [];
-  for (const { source, file, text } of eachFile(sources, t0)) {
-    const kind = classify(file, []);
-    files.push({ id: source.id, file, kind, lines: text === null || text.length > 500_000 ? [] : splitLines(text) });
+  const known = new Set((saved?.items ?? []).map((i) => i.key));
+  const fresh = noted(dirs, sources).filter((i) => !known.has(i.key) && known.add(i.key));
+  if (saved && !fresh.length) return saved;
+  let found = [];
+  if (!saved) {
+    const files = [];
+    for (const { source, file, text } of eachFile(sources, t0)) {
+      const kind = classify(file, []);
+      files.push({ id: source.id, file, kind, lines: text === null || text.length > 500_000 ? [] : splitLines(text) });
+    }
+    // Paths are checked against every file, also those that are never read.
+    const index = pathIndex(sources.flatMap((s) => listFiles(s, t0).all.map((file) => ({ id: s.id, file }))));
+    found = [...ports(files), ...trees(files, index), ...versions(files, sources), ...names(files, index), ...paths(files, index)];
   }
-  // Paths are checked against every file, also those that are never read.
-  const index = pathIndex(sources.flatMap((s) => listFiles(s, t0).all.map((file) => ({ id: s.id, file }))));
-  const found = [...ports(files), ...trees(files, index), ...versions(files, sources), ...names(files, index), ...paths(files, index)].slice(0, MAX_FOUND);
-  const all = noted(dirs, sources);
   const redact = t0.safety?.redact_secrets !== false;
-  const items = [...found, ...all.slice(0, MAX_NOTED)].map(({ type, question, places }, i) => ({
-    id: `C${i + 1}`, type, question,
+  const before = saved?.items ?? [];
+  const items = [...found.slice(0, MAX_FOUND), ...fresh].map(({ type, key, question, places }, i) => ({
+    id: `C${before.length + i + 1}`, type, key, question,
     places: places.map((p) => ({ at: p.at, text: redact ? redactLines([p.text])[0] : p.text })),
   }));
-  const claims = { items, dropped: Math.max(0, all.length - MAX_NOTED) };
+  const claims = { items: [...before, ...items], dropped: saved?.dropped ?? Math.max(0, found.length - MAX_FOUND) };
   writeJson(claimsFile(dirs), claims);
   return claims;
 }
