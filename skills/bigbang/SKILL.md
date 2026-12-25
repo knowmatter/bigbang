@@ -130,7 +130,7 @@ Run `<bb> next`, do what it asks, and run it again, until it asks for the page p
 **Reading.** The script chooses the files that must be read (`references/sources.md`, "Depth") and prints them in packets, with line numbers and secrets removed.
 
 - **Write the notes for each packet** to the file it names, before you ask for the next one. For every file: the facts the pages will need, each with its line, or "nothing relevant". `references/sources.md`, "Survey checklist", says what to look for in each kind of file.
-- **Mark claims with `CHECK:`** when a document says something code or config can confirm: a supported version or feature, a default, a port, encryption, a limit, who may do what. What you read in code or config itself is a fact, not a claim.
+- **Mark claims with `CHECK:`** when a document says something code or config can confirm: a supported version or feature, a default, a port, encryption, a limit, who may do what, how something works. **Quote the document's own words,** in quotation marks. Your own version would only be compared with itself. What you read in code or config itself is a fact, not a claim.
 - **Mark `CONFLICT:`** when two places can't both be true, including a README that disagrees with the code next to it. Don't mark places that agree.
 - You will be asked to settle every one of them, and the run can't finish before that.
 - **When a source is finished,** write its summary to `<root>/.bigbang/notes/<id>.md`: what it is, its components and entry points, and what it **seems to be and how it relates to the rest**, with the evidence ("Inferring roles and relations" in `references/sources.md`). A source can hold several components (a monorepo): name each one, because every component gets its own page.
@@ -139,7 +139,7 @@ Run `<bb> next`, do what it asks, and run it again, until it asks for the page p
 
 If your tool can run subagents, let them read at the same time, one per source: `<bb> next --source <id>`. For a large source, use several, each with its own `--worker <name>`. Give each one this step's instructions. This also keeps your own context small, because **later steps work from the notes**.
 
-**Comparing.** When everything is read, `next` lists claims from the documentation next to the places that may contradict them. Look each one up in the code or config with `<bb> search` and `<bb> open`, and write a verdict: `contradiction`, `fine` or `unsure`, with the place that settles it. What a setting does is in the code that reads it, so look there. A contradiction means both places can't be true. Two programs with their own settings, or an old and a new way that both still work, are `fine`.
+**Comparing.** When everything is read, `next` lists claims from the documentation next to the places that may contradict them. Look each one up in the code or config with `<bb> search` and `<bb> open`, and write a verdict: `contradiction`, `fine` or `unsure`, with the place that settles it. A document isn't proof of itself, and half true is a contradiction. What a setting does is in the code that reads it, so look there. A contradiction means both places can't be true. Two programs with their own settings, or an old and a new way that both still work, are `fine`.
 
 **Two more commands, here and in step 5:**
 - `<bb> search "<words>"` searches every file of every source, also those that weren't read.

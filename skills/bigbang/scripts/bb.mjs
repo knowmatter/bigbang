@@ -222,6 +222,13 @@ function nextCommand(p, o) {
 }
 
 function sayBlocked(p, source, b, o) {
+  if (b.quotes) {
+    say(`${show(b.file)}: ${plural(b.quotes.length, "CHECK line")} to fix. A CHECK holds what a document says, word for word, so that it can be compared with the code:`,
+      ...b.quotes.slice(0, 12).flatMap((q) => [`  ${q.line.trim().slice(0, 200)}`, `    ${q.problem}.`]), b.quotes.length > 12 ? `  … and ${b.quotes.length - 12} more` : null,
+      'Like this: CHECK: "Orders are kept for 30 days" [shop:README.md#L8]',
+      `Then run: ${nextCommand(p, o)}`);
+    return 1;
+  }
   say(b.absent ? `Packet ${b.n} of ${source.id} is still open: write its notes to ${show(b.file)} first.`
     : `${show(b.file)} doesn't cover every file of packet ${b.n} yet. Missing:`,
     b.absent ? null : b.missing.map((u) => `  [${source.id}:${u.path}${u.whole || u.summary ? "" : `#L${u.from}-L${u.to}`}]`),
@@ -245,7 +252,7 @@ function sayPacket(p, source, packet, o, plan, status) {
   out.push("--- end of the packet ---",
     `Write your notes to ${show(packet.file)}:`,
     `- For every file above, the facts a page would need, each with its line: "- Starts on port 8080 [${source.id}:src/main.ts#L12]". A file without any: "- [${source.id}:<path>]: nothing relevant".`,
-    docs ? '- "CHECK: <claim> [place]" for each claim in a document that code or config can confirm or refute: supported versions and features, defaults, ports, encryption, limits, who may do what. Not for what you read in code or config: that is a fact.' : null,
+    docs ? '- CHECK: "<the document\'s own words>" [place], for each claim in a document that code or config can confirm or refute: supported versions and features, defaults, ports, encryption, limits, who may do what, how something works. What you read in code or config is a fact, not a claim.' : null,
     '- "CONFLICT: <what disagrees> [place] [place]" when two places can\'t both be true. You will be asked to settle each one, so don\'t mark places that agree or two things that are simply different.',
     `If your tool cut this output, run: ${nextCommand(p, o)} --again --max-chars 8000`,
     `Then run: ${nextCommand(p, o)}`);
@@ -263,6 +270,7 @@ function sayClaims(p, claims, open) {
       ...item.places.map((pl) => `  [${pl.at}]${pl.text ? ` ${pl.text}` : ""}`),
     ]), "",
     `Look each one up with ${p.command('search "<words>"')} and ${p.command("open <id>:<path>#L10-L80")}. The code and config decide; a comment or another document doesn't. What a setting does is in the code that reads it: search its name there. Taking a setting away can also switch something on.`,
+    "For a quote from a document, check every part of it: what, where, when and how. Half true is a contradiction. The document isn't proof of itself.",
     "- contradiction: both can't be true. Also when you can tell which side is right, or can explain the difference: the wrong side still needs a fix.",
     "- fine: both can be true, or nothing in the sources speaks against it. Also questions about the outside world, such as whether a version is the newest.",
     "- unsure: two sides disagree, you looked in the code, and it doesn't tell which is right. Someone in the team could.",

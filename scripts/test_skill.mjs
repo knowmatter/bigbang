@@ -226,6 +226,19 @@ test("everything that must be read is read; secrets and excluded files are never
   for (const packet of packets) assert.ok(packet.length < 28_000, String(packet.length));
 });
 
+test("a source can be one file", async () => {
+  const p = hub();
+  write(p.root, { "note.md": ["# Note", "", "Parcels wait for nine days."], ".env": `SECRET=${PASSWORD}`, "T0.yaml": p.read("T0.yaml").replace("guide: ../../docs", "guide: ../../docs\n    note: ./note.md\n    keys: ./.env") });
+  await p.bb("start", "shop"); p.record();
+  const state = JSON.parse(p.read(".bigbang/state.json"));
+  for (const id of ["note", "keys"]) state.sources[id] = { kind: "local", revision: "x1" };
+  write(p.root, { ".bigbang/state.json": JSON.stringify(state) });
+  const { packets } = await readAll(p);
+  assert.match(packets.join("\n"), /--- note:note\.md[^\n]*---\n[\s\S]*Parcels wait for nine days/);
+  assert.ok(!packets.join("\n").includes(PASSWORD));
+  assert.match((await p.bb("search", "nine days")).out, /note:note\.md#L3/);
+});
+
 test("--again gives the open packet in smaller pieces without losing anything", async () => {
   const p = hub();
   await p.bb("start", "shop"); p.record();
@@ -257,7 +270,7 @@ test("several workers read one source at the same time without overlap", async (
 test("compare lines up the claims and wants evidence for each verdict", async () => {
   const p = hub();
   await p.bb("start", "shop"); p.record();
-  const { out } = await readAll(p, "CHECK: payments work in EUR and USD [shop:README.md#L3]");
+  const { out } = await readAll(p, 'CHECK: "supports payments in EUR and USD" [shop:README.md#L3]');
   assert.match(out, /Port 8081 appears with an encrypted and with an unencrypted address/);
   assert.match(out, /folder tree in README\.md shows `src\/web`/);
   assert.match(out, /`src\/handlers\/orders\.js`, which doesn't exist/);
@@ -267,7 +280,9 @@ test("compare lines up the claims and wants evidence for each verdict", async ()
   assert.match(out, /`SHOP_DEBUG_LEVEL`/);
   assert.doesNotMatch(out, /BACKUP_BUCKET|BACKUP_READY/);
   assert.match(out, /guide:guide\.md#L5\] The current release is 2\.0\.0/);
-  const id = out.match(/^(C\d+): The docs claim: payments work/m)[1];
+  const id = out.match(/^(C\d+): The document says: "supports payments in EUR and USD"/m)[1];
+  // The line itself is shown, not only what the AI wrote down.
+  assert.match(out, /shop:README\.md#L3\] The shop supports payments in EUR and USD\./);
   write(p.root, { ".bigbang/notes/compare.md": `${id}: fine [shop:README.md#L3] says so` });
   assert.match((await p.bb("next")).out, /cites only the document that makes the claim/);
   await settleClaims(p, (i) => (i === id ? `${i}: contradiction [shop:README.md#L3] [shop:src/config.js#L1] only EUR` : `${i}: fine [shop:src/index.js#L2]`));
@@ -392,6 +407,37 @@ test("the check refuses \"not checked\", and contradictions that weren't judged 
   for (const t of ["The token's signature is not verified by the gateway.", "Emails are not confirmed before checkout.", "A user whose email has not been verified can't log in.", "Orders not read by the job stay in the queue.", "The client reads the file to the end.", "<!-- human -->\nThis was not checked.\n<!-- /human -->", "Write `was not checked` to the log."]) assert.ok(!(await says(t)), t);
   write(p.file("knowledgebase"), { "operations.md": page("Operations") });
   assert.ok(!(await says("The wiki was not opened: no access.", "sources.md")));
+});
+
+test("a claim holds the document's own words", async () => {
+  const p = hub();
+  await p.bb("start", "shop"); p.record();
+  const packet = (await p.bb("next")).out;
+  const says = async (line) => { takeNotes(p, packet, line); const { out } = await p.bb("next"); return /CHECK lines? to fix/.test(out) ? out : ""; };
+  // The AI's own version, words that aren't there, and code: all refused.
+  assert.match(await says("CHECK: payments work in euros and dollars [shop:README.md#L3]"), /quote the document's own words/);
+  assert.match(await says('- **CHECK:** "payments work in euros and dollars" [shop:README.md#L3]'), /these words aren't in README\.md/);
+  assert.match(await says('CHECK: "listens on port 8081" [shop:src/index.js#L2]'), /it cites no document/);
+  // Markdown, case and a left-out part don't matter.
+  assert.equal(await says('- CHECK: "Set SHOP_SIGNIN_MODE to off … the guide is at src/handlers/orders.js" (sign-in) [shop:README.md#L11-L13]'), "");
+});
+
+test("a link in a document to a file that isn't there is compared", async () => {
+  const p = hub();
+  write(p.repo, {
+    ".github/workflows/README.md": ["# Workflows", "", "Merge `src/vX.Y.Z` first.", "", "[certs](certs.yml) renews. [nightly](nightly.yml) builds [twice](./nightly.yml#L3).", "", "```", "[x](in-a-block.md)", "```", "`[y](in-code.md)` ![z](picture.png) [home](/README.md) [up](../../../elsewhere/a.md) [web](https://example.com/a.md) [here](#top) [site](/pricing)", "", "[ref]: ../gone.md"],
+    "docs/a.md": ["[b](b) [b too](../b/) [c](b.html)"],
+    "docs/b.md": ["# B"],
+  });
+  await p.bb("start", "shop"); p.record();
+  const { out, packets } = await readAll(p);
+  assert.match(packets.join("\n"), /--- shop:\.github\/workflows\/README\.md/);
+  const id = out.match(/^(C\d+): \.github\/workflows\/README\.md links to `nightly\.yml`, `\.\/nightly\.yml#L3`, `\.\.\/gone\.md`, which don't exist/m)?.[1];
+  assert.ok(id, out);
+  assert.equal(out.match(/links to/g).length, 1);
+  assert.doesNotMatch(out, /The docs point to[^\n]*vX\.Y\.Z/);
+  write(p.root, { ".bigbang/notes/compare.md": `${id}: fine [shop:.github/workflows/README.md#L5] it says so` });
+  assert.match((await p.bb("next")).out, /cites only the document with the dead link/);
 });
 
 test("every conflict the AI notes is compared, also one noted later", async () => {

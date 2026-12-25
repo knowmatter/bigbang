@@ -5,7 +5,7 @@ import path from "node:path";
 import { isFile, readJson, writeJson } from "./util.mjs";
 import { classify, listFiles, splitLines } from "./files.mjs";
 import { eachFile } from "./search.mjs";
-import { runDir } from "./packets.mjs";
+import { renderFile, runDir } from "./packets.mjs";
 import { redactLines } from "./redact.mjs";
 
 const MAX_FOUND = 40;    // items found by code; what the AI notes has no limit
@@ -156,7 +156,7 @@ function paths(files, index) {
         const first = p.split("/")[0];
         // Only things that look like a path in this project, not API routes, images or packages.
         if (first.startsWith("@") || !(tops.has(first) || (second.has(first) && /\.\w+$/.test(p))) || index.ends.has(p.toLowerCase())) continue;
-        if (/node_modules|dist\/|build\/|coverage|\.env|your[-_]|my[-_]|example/i.test(p)) continue;
+        if (/node_modules|dist\/|build\/|coverage|\.env|your[-_]|my[-_]|example|\bv?X\.Y/i.test(p)) continue;
         if (!found.has(p)) found.set(p, []);
         found.get(p).push(place(f, i));
       }
@@ -172,6 +172,45 @@ function paths(files, index) {
     question: `The docs point to ${list.slice(0, 3).map(([p]) => `\`${p}\``).join(", ")}${list.length > 3 ? ` and ${list.length - 3} more` : ""}, which ${list.length > 1 ? "don't" : "doesn't"} exist. Where is it now?`,
     places: list.slice(0, 3).flatMap(([, pl]) => pl.slice(0, 1)),
   }));
+}
+
+/** Links in the project's own documents to files that aren't there. */
+function links(files, index) {
+  const items = [];
+  for (const f of files) {
+    if (!isDoc(f.kind)) continue;
+    const dead = new Map();
+    let fence = false;
+    f.lines.forEach((raw, i) => {
+      if (/^\s*(```|~~~)/.test(raw)) fence = !fence;
+      if (fence) return;
+      const l = raw.replace(/`[^`]*`/g, (c) => " ".repeat(c.length)).replace(/!\[[^\]]*\]\([^)]*\)/g, "image");
+      for (const m of l.matchAll(/\]\(\s*<?([^)\s>]+)|^\s*\[[^\]]+\]:\s+<?([^\s>]+)/g)) {
+        const shown = m[1] ?? m[2];
+        let to = shown.replace(/[#?].*$/, "");
+        if (!to || /^[a-z][\w+.-]*:|^\/\/|[{}$<*]/i.test(to)) continue;
+        try { to = decodeURIComponent(to); } catch { /* keep it as it is */ }
+        const page = f.file.replace(/\.\w+$/, "");
+        const exists = (from) => {
+          const p = path.posix.normalize(path.posix.join(from, to)).replace(/\/+$/, "");
+          // Outside the source nothing can be said about it.
+          return p.startsWith("..") || p === "." || p === "" || [p, `${p}.md`, `${p}.mdx`, p.replace(/\.html?$/, ".md")].some((x) => index.known.has(`${f.id}:${x}`));
+        };
+        // A site may serve docs/a.md as docs/a/, and "/x" may start at a folder of the site.
+        const top = to.replace(/^\/+/, "").split("/")[0];
+        if (to.startsWith("/") ? exists(".") || !index.known.has(`${f.id}:${top}`) : exists(path.posix.dirname(f.file)) || exists(page)) continue;
+        if (!dead.has(shown)) dead.set(shown, place(f, i));
+      }
+    });
+    if (!dead.size) continue;
+    const list = [...dead];
+    items.push({
+      type: "link",
+      question: `${f.file} links to ${list.slice(0, 4).map(([t]) => `\`${t}\``).join(", ")}${list.length > 4 ? ` and ${list.length - 4} more` : ""}, which ${list.length > 1 ? "don't" : "doesn't"} exist. What the text says about ${list.length > 1 ? "them" : "it"} may be gone too. What is there today instead?`,
+      places: list.slice(0, 4).map(([, p]) => p),
+    });
+  }
+  return items.slice(0, 12);
 }
 
 const base = (f) => (path.posix.dirname(f.file) === "." ? "" : path.posix.dirname(f.file));
@@ -251,6 +290,24 @@ function versions(files, sources) {
 /** The words of a noted claim, without its places: they may be corrected later. */
 export const claimKey = (text) => text.replace(/\[[^\]]*(\]|$)/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
 
+/** The lines a note cites, so that a claim is judged by what is really there. Never from an excluded file. */
+function citedText(sources, t0, redact) {
+  const read = new Map();
+  const lists = new Map();
+  return (at) => {
+    const m = at.match(/^([^:]+):(.+)#L(\d+)(?:-L?(\d+))?$/);
+    const s = m && sources.find((x) => x.id === m[1]);
+    if (!s) return "";
+    const key = `${m[1]}:${m[2]}`;
+    if (!read.has(key)) {
+      if (!lists.has(s.id)) lists.set(s.id, listFiles(s, t0));
+      const { root, files } = lists.get(s.id);
+      read.set(key, files.includes(m[2]) ? renderFile(root, m[2], { redact }) : []);
+    }
+    return read.get(key).slice(+m[3] - 1, Math.min(+(m[4] ?? m[3]), +m[3] + 5)).map((l) => l.trim()).filter(Boolean).join(" / ").replace(/\s+/g, " ").slice(0, 260);
+  };
+}
+
 function noted(dirs, sources) {
   const items = [];
   const number = (n) => parseInt(n, 10);
@@ -259,11 +316,11 @@ function noted(dirs, sources) {
     if (!fs.existsSync(dir)) continue;
     for (const f of fs.readdirSync(dir).filter((n) => /^\d+\.md$/.test(n)).sort((a, b) => number(a) - number(b))) {
       for (const l of splitLines(fs.readFileSync(path.join(dir, f), "utf8"))) {
-        const m = l.match(/^\W*(CHECK|CONFLICT)\W+(.+)$/);
+        const m = l.match(/^\W*(CHECK|CONFLICT)(?!\w)[^\w"“]*(.+)$/);
         if (!m) continue;
         const refs = [...m[2].matchAll(/([a-z0-9][a-z0-9_-]*:[^\]\s,]+#L\d+(?:-L?\d+)?)/g)].map((r) => r[1]);
         const text = claimKey(m[2]);
-        items.push({ type: m[1].toLowerCase(), source: s.id, key: text, question: m[1] === "CHECK" ? `The docs claim: ${text} Does the code or config confirm it?` : `Noted while reading: ${text} Which side does the code confirm?`, places: refs.map((at) => ({ at, text: "" })) });
+        items.push({ type: m[1].toLowerCase(), source: s.id, key: text, question: m[1] === "CHECK" ? `The document says: ${text} Is that exactly what the code or config does?` : `Noted while reading: ${text} Which side does the code confirm?`, places: refs.map((at) => ({ at, text: "" })) });
       }
     }
   }
@@ -291,9 +348,11 @@ export function collectClaims({ sources, t0, dirs }) {
     }
     // Paths are checked against every file, also those that are never read.
     const index = pathIndex(sources.flatMap((s) => listFiles(s, t0).all.map((file) => ({ id: s.id, file }))));
-    found = [...ports(files), ...trees(files, index), ...versions(files, sources), ...names(files, index), ...paths(files, index)];
+    found = [...ports(files), ...links(files, index), ...trees(files, index), ...versions(files, sources), ...names(files, index), ...paths(files, index)];
   }
   const redact = t0.safety?.redact_secrets !== false;
+  const textAt = citedText(sources, t0, redact);
+  for (const i of fresh) for (const p of i.places) p.text = textAt(p.at);
   const before = saved?.items ?? [];
   const items = [...found.slice(0, MAX_FOUND), ...fresh].map(({ type, key, question, places }, i) => ({
     id: `C${before.length + i + 1}`, type, key, question,
@@ -326,6 +385,7 @@ export function readVerdicts(dirs, claims) {
     const own = new Set(item.places.map((p) => fileOf(p.at)));
     if (v.verdict !== "unsure" && !v.refs.length) open.push({ item, problem: "needs the place that settles it, as [<source>:<path>#L<line>]" });
     else if (item.type === "check" && v.verdict === "fine" && v.refs.every((r) => own.has(fileOf(r)))) open.push({ item, problem: "cites only the document that makes the claim. Search the code or config and cite what confirms it" });
+    else if (item.type === "link" && v.verdict === "fine" && v.refs.every((r) => own.has(fileOf(r)))) open.push({ item, problem: "cites only the document with the dead link. Cite what is there instead; if nothing is, it is a contradiction" });
     else if (v.verdict === "unsure" && v.text.trim().length < 10) open.push({ item, problem: "say why it can't be settled" });
   }
   return { verdicts, open };

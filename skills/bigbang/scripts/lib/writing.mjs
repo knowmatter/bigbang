@@ -111,7 +111,7 @@ export function collectNotes({ dirs, plan, claims, verdicts }) {
   for (const [id, v] of verdicts) {
     const item = claims?.items.find((i) => i.id === id);
     const refs = [...v.refs, ...(item?.places ?? []).map((p) => p.at)].map((r) => { const [, s, p] = r.match(/^([^:]+):(.*)$/); return { id: s, path: clean(p) }; });
-    const what = item ? `${item.question.replace(/^(The docs claim|Noted while reading): |\s*(Does the code or config confirm it|Which side does the code confirm)\?$/g, "")} ` : "";
+    const what = item ? `${item.question.replace(/^(The document says|Noted while reading): |\s*(Is that exactly what the code or config does|Which side does the code confirm)\?$/g, "")} ` : "";
     notes.push({ source: refs[0]?.id, verdict: v.verdict, text: `${id}, compared: ${v.verdict}. ${what}${v.text}`, refs });
   }
   return notes;

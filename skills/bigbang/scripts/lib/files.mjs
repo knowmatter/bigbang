@@ -81,7 +81,8 @@ export function resolveSources(t0, dirs) {
       if (head !== rec.revision && state.status === "updating") moved = head;
       else if (head !== rec.revision) { missing.push({ id, problem: `state.json says revision ${rec.revision}, but the folder is at ${head}. Record the full commit id` }); continue; }
     }
-    ready.push({ ...source, id, kind, dir, revision: rec.revision, collection: rec.collection, moved });
+    // A source can be one file. Its paths start at the folder it is in.
+    ready.push({ ...source, id, kind, dir, root: isFile(dir) ? path.dirname(dir) : dir, revision: rec.revision, collection: rec.collection, moved });
   }
   return { ready, missing, state };
 }
@@ -92,7 +93,11 @@ export function resolveSources(t0, dirs) {
 /** Every file of a source that may be read, as sorted forward-slash paths. */
 export function listFiles(source, t0) {
   const { dir } = source;
-  if (isFile(dir)) return { root: path.dirname(dir), files: [path.basename(dir)], all: [path.basename(dir)], excluded: 0 };
+  if (isFile(dir)) {
+    const one = path.basename(dir);
+    const files = EXCLUDED.some((x) => x(one)) && !EXCLUDE_EXCEPT.test(one) ? [] : [one];
+    return { root: path.dirname(dir), files, all: [one], excluded: 1 - files.length };
+  }
   let all;
   if (source.kind === "git" || source.kind === "local-git" || source.kind === "inner") {
     try {
@@ -174,7 +179,7 @@ export function classify(file, components) {
   if (TEST.test(file) && !CI.test(file)) return "test";
   if (GENERATED.test(file)) return "generated";
   if (API_SPEC.test(file) && !CI.test(file)) return "api-spec";
-  if (CI.test(file)) return "ci";
+  if (CI.test(file) && !DOC.test(file)) return "ci";
   if (CHANGELOG.test(file)) return "changelog";
   if (DOC.test(file)) return "docs";
   if (BUILD.test(file)) return "build";
