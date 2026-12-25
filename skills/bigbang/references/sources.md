@@ -148,17 +148,19 @@ The same approach applies to any docs source too big to read whole: a large docs
 
 ### Content hash (non-git sources)
 
-Use SHA-256 over the sorted list of `relative/path:<sha256 of file>` lines for every file that was read. Use `sha256sum`, `shasum -a 256`, `certutil -hashfile` or `Get-FileHash`, whichever exists. If no hashing tool exists, use the newest modification time plus the file count, and note that in `state.json`.
+Use SHA-256 over the sorted list of `relative/path:<sha256 of file>` lines for every file left after the excludes, read or not. Use `sha256sum`, `shasum -a 256`, `certutil -hashfile` or `Get-FileHash`, whichever exists. If no hashing tool exists, use the newest modification time plus the file count, and note that in `state.json`.
 
 Also record per-file hashes for the files you cite, because gravity needs them (see `provenance.json` in `knowledgebase.md`).
 
 ## Survey checklist
 
-For each source, find and note what exists. Don't read everything: read enough to describe it accurately at the configured depth. The table says where to look and what to capture.
+For each source, find and note what exists. **Which files you read isn't your choice:** bigbang's script hands out every file the depth requires ("Depth" below), and you note what each one says. The other files you search, and open when a page or a claim needs them. The table says what to look for and what to capture.
 
 **First, find the components in the source.** A component is a deployable unit: a folder with its own build file, Dockerfile, deployment or entry point (`knowledgebase.md`, "Components"). Most repos hold one. A monorepo holds several, e.g. `services/*`, `apps/*` or `src/*` each with a Dockerfile, or one Skaffold, compose or Helm file listing many images. List them before surveying, then survey each one: entry points, config and dependencies are per component.
 
-**Docs inside the source count as docs.** When a README or anything under `docs/` disagrees with the code or config next to it, note both versions with citations under "Unclear". It goes to `open-questions.md`, and the code wins.
+**Docs inside the source count as docs.** When a README or anything under `docs/` disagrees with the code or config next to it, note both with citations on a line that starts with `CONFLICT:`. It goes to `open-questions.md`, and the code wins.
+
+**Claims that can be checked get a `CHECK:` line.** Documents say what a system supports, how it is protected, what a default is. When code or config can confirm or refute it, write `CHECK: <claim> [<id>:<path>#L<line>]`, and look at the code before you repeat the claim on a page. A comment, or a second document that says the same, doesn't confirm it.
 
 | Look for | Typical paths | Capture |
 |---|---|---|
@@ -209,11 +211,25 @@ Write each inference with its evidence (`path#Lline`, or a short reason) in the 
 
 Config repos (gateway, access policy, database, deployment) get **no component page of their own**. Their facts go on the pages of the components they belong to, and they are listed under those components as related sources. If a config repo can't be tied to any component, list it in `open-questions.md`.
 
-## Notes file format (`.bigbang/notes/<id>.md`)
+## Notes file format
+
+**Notes per packet** (`.bigbang/notes/<id>/01.md`, `02.md`, …): one line per fact, and at least one line per file. They are the details the pages are written from.
+
+```markdown
+- Listens on port 8080 [<id>:src/main.ts#L12]
+- Reads ORDERS_URL, default http://localhost:9000 [<id>:src/config.ts#L8]
+- [<id>:docs/style.md]: nothing relevant
+CHECK: supports PostgreSQL 13 and later [<id>:README.md#L40]
+CONFLICT: the README says 11 services, the compose file starts 12 [<id>:README.md#L3] [<id>:docker-compose.yml#L1-L90]
+```
+
+For a file longer than about 60 lines, cite the line of at least one fact. For a file handed out in parts, every part needs a fact with a line from that part, or `[<id>:<path>#L<from>-L<to>]: nothing relevant`.
+
+**The summary per source** (`.bigbang/notes/<id>.md`), when all its packets are done. It says what the source is; don't repeat the facts from the packet notes.
 
 ```markdown
 # <id> (<section>[, from collection <collection id>])
-revision: <sha or hash>   read: <n> files   depth: <depth>
+revision: <sha or hash>   depth: <depth>
 
 ## What it is
 One paragraph.
@@ -225,9 +241,6 @@ One line per component; a table when the source holds several (component | folde
 ## Artifacts found
 - CI: .github/workflows/ci.yml (build, test, publish image sample/catalog-api)
 - ...
-
-## Key facts
-- ...  [<id>:path#Lnn]
 
 ## Links to other sources
 - calls orders-service at ORDERS_URL  [<id>:src/config.ts#L8]
@@ -245,8 +258,18 @@ One line per component; a table when the source holds several (component | folde
 
 ## Depth
 
-| Depth | Read |
+The script sorts every file by its path and hands out the ones to read, in full:
+
+| Depth | Must be read |
 |---|---|
-| `quick` | READMEs, build manifests, CI files, Dockerfiles, API specs, the top-level folder structure, and T0 notes. Skip source code except entry points. |
-| `standard` | Everything in `quick`, plus: main modules and routes, config, migrations/models, IaC, gateway configs, observability configs, and docs/ADRs. |
-| `deep` | Everything in `standard`, plus: all source files of the main components, tests, and full history of migrations/ADRs. Produces per-module pages (see `knowledgebase.md`). |
+| `quick` | READMEs, build files, pipelines, Dockerfiles and deployment files, API specs, the newest changelog entries. |
+| `standard` | Everything in `quick`, plus: all documentation and ADRs, config files, observability files, other YAML and JSON settings, and the main start files. |
+| `deep` | Everything in `standard`, plus: all source code outside tests, including routes, models and migrations. Produces per-module pages (see `knowledgebase.md`). |
+
+- **Everything else is searched, not skipped.** At `standard` depth, routes, models and migrations aren't handed out. Find them with `<bb> search` and read them with `<bb> open` when you write the API, data and component pages: those pages need the code, not only the docs.
+- **Pages fetched from a wiki, a URL, a package registry or a command** are all handed out: you already chose them.
+- **Shortened by the script:** a large OpenAPI spec becomes a list of its operations with their line numbers; a changelog shows its newest entries. Of many similar data files in one folder, three are shown.
+- **Never handed out:** excluded files (`safety.md`), tests, generated code, translations of a document, exact copies, licenses, and files over 200 KB.
+- **There is a limit** of about 400,000 tokens per run. The most important files come first; the rest is listed on `sources.md` as over the limit. Say it in the report: `include`, `exclude` or a source's `depth` in the T0 can steer what is read.
+
+Without the script, use the table as your list.

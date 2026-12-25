@@ -68,7 +68,8 @@ flowchart LR
 
 ### Why bigbang
 
-- **Made for any AI tool.** bigbang is a set of agent skills: plain markdown instructions in the open `SKILL.md` format, which Claude Code, GitHub Copilot, OpenAI Codex, Cursor and other tools support. It has been tested in Claude Code and GitHub Copilot so far.
+- **Made for any AI tool.** bigbang is a set of agent skills in the open `SKILL.md` format, which Claude Code, GitHub Copilot, OpenAI Codex, Cursor and other tools support. It has been tested in Claude Code and GitHub Copilot so far.
+- **It shows what it read.** A small script inside the skill picks the files that must be read, checks every citation and link, and doesn't let a run finish with gaps it can see. What was read, what was skipped and why is in the knowledge base, next to the contradictions it found between your docs and your code.
 - **No new connectors, and bigbang needs no server.** It uses the access your AI tool already has: your files, `git`, your shell, and any MCP servers you've connected. (MCP servers are connectors your AI tool can use to reach other systems, e.g. Confluence, Jira, Grafana or a database.)
 - **Live answers too.** If you've connected your log, monitoring or ticket systems, the assistant can look things up there, e.g. *"why are orders failing in production right now?"*
 
@@ -79,7 +80,7 @@ flowchart LR
 - **For bigbang:**
   - an AI coding tool that supports `SKILL.md` skills, e.g. Claude Code;
   - `git`;
-  - [Node.js](https://nodejs.org) 18 or later, only for the one-line installer;
+  - [Node.js](https://nodejs.org) 18 or later, for the one-line installer and for the script that checks bigbang's work. Without it bigbang still runs, but nothing confirms what was read;
   - read access to the project's sources: the repos, and any wiki or other systems you want included.
 - **For universe (optional):** [Docker](https://docs.docker.com/get-docker/) and an API key for a model provider (Anthropic by default; OpenAI and local models through Ollama can be configured).
 
@@ -472,14 +473,15 @@ skills/bigbang/
 ├── t0.schema.json            T0 JSON Schema
 ├── examples/                 large-project T0 and hub base file
 ├── references/               details loaded step by step (sources, KB layout, safety, install…)
+├── scripts/                  the script that leads a run and checks the result (Node.js, nothing to install)
 └── templates/                project skill template, HTML site
 skills/gravity/
 ├── SKILL.md                  the /gravity skill: usage and steps
 └── references/               change detection, page impact, scheduling
 docs/                         T0 configuration, connecting to universe, commands
 projects/sample/              example T0 and the output layout (skeleton)
-bin/cli.js, package.json      the npx bigbang-kb installer and announce (no dependencies)
-scripts/                      checks run by CI: T0 files, the sample knowledge base, links, the installer
+bin/cli.js, package.json      the npx bigbang-kb installer, announce and verify (no dependencies)
+scripts/                      checks run by CI: T0 files, the skill's script, the sample knowledge base, links, the installer
 universe/                     the universe web app (TypeScript; its own README, tests and Docker image)
 ```
 

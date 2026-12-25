@@ -84,7 +84,7 @@ Summary pages draw on the others. Update them only when their inputs really chan
 | `security.md` | An access policy, gateway auth setting or exposure changed; an API added or removed. |
 | `platforms.md` | A shared source changed in a part this project uses; a shared source added or removed; a component starts or stops using a shared library. |
 | `glossary.md` | Updated pages introduce new domain terms or technical terms that need explaining. Or the T0 glossary changed. |
-| `open-questions.md` | Always re-check the questions whose sources changed: remove answered ones, add new gaps and contradictions. |
+| `open-questions.md` | Always re-check the questions whose sources changed: remove answered ones, add new gaps and contradictions, in the three sections described in `knowledgebase.md`. |
 | `sources.md` | Always: new revisions, statuses, failures. |
 | `changelog.md` | Always, when anything changed: one new entry at the top. |
 

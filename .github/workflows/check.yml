@@ -34,6 +34,9 @@ jobs:
         with:
           node-version: "18"
 
+      - name: The skill's script
+        run: node --test scripts/test_skill.mjs
+
       - name: npx installer
         run: bash scripts/test_cli.sh
 

@@ -63,7 +63,7 @@ Parts of a component that aren't deployed on their own (modules, packages inside
 
 **A page with nothing to say.** When there is no source material for a whole page, still create it. Keep the frontmatter and a one-line body: `No sources describe this yet. See [open questions](open-questions.md).` Every KB having every page keeps the layout predictable.
 
-`apis/` and `data/` may be empty folders when there are no APIs or databases. Mention that in `open-questions.md`.
+`apis/` and `data/` may be empty folders when there are no APIs or databases. Say so on `architecture.md`.
 
 ## Page format
 
@@ -123,8 +123,8 @@ Note from the team: the nightly export job is being retired in Q1; don't build o
 
 **When sources disagree,** describe both with citations, and add the conflict to `open-questions.md`. For example, the OpenAPI spec lists an endpoint that the router doesn't implement. This includes docs **inside** a code repo: a README that says "11 services" when there are 12 is a contradiction too. Code and config win over prose.
 
-**Check the citations** before writing `manifest.json`:
-1. **Mechanically,** for every citation: the source id exists, the path exists at the recorded revision, and the line range lies within the file. Use a script if your tool can run one.
+**Check the citations** when the pages are written:
+1. **Mechanically:** `<bb> check` does this for every citation. The source id and the path exist, the line range lies within the file, and excluded files aren't cited by line. Without the script, check them yourself.
 2. **By reading,** for a sample of about 15 citations spread over the pages (more on large KBs): open the cited lines and confirm they say what the sentence claims.
 
 Fix every failure before going on. A KB whose citations don't hold up is worse than one with fewer facts.
@@ -213,7 +213,7 @@ Fix every failure before going on. A KB whose citations don't hold up is worse t
 - Access per API: a table of API | client or role | allowed operations or scopes | environment, from access-policy, gateway and code sources
 - Internal and external exposure: what is reachable from outside, and through which route
 - Certificates and secrets handling: which components need certificates or secrets and where they come from (names, issuers, expiry dates if stated). Never key or certificate material, never secret values.
-- Risks noticed: security-relevant facts seen in the sources, such as SQL built from strings, a superuser database login, plaintext traffic carrying card or personal data, outdated TLS settings, personal data in logs, secrets passed as plain config. State the fact and cite it; don't rate severity or speculate about exploits. List each one in `open-questions.md` too, so the team can confirm or dismiss it.
+- Risks noticed, for the team to confirm or dismiss: security-relevant facts seen in the sources, such as SQL built from strings, a superuser database login, plaintext traffic carrying card or personal data, outdated TLS settings, personal data in logs, secrets passed as plain config. State the fact and cite it; don't rate severity or speculate about exploits. `open-questions.md` links here.
 - Shared security libraries and platforms in use: link to `platforms.md`
 
 **platforms.md**
@@ -255,15 +255,34 @@ A table of term | meaning | where it appears.
 - Include the technical terms the plain-language pages link to, explained for non-engineers.
 
 **sources.md**
-- A table of id | section | from | revision | status (read / skipped / failed) | files read. Repos from a collection are listed under a row for the collection (its `from`, repo count, filter).
+- A table of id | section | from | revision | status (read / skipped / failed). Repos from a collection are listed under a row for the collection (its `from`, repo count, filter).
   - `from` is redacted if it contains credentials.
 - Then, per failed or skipped source, the reason.
+- **What was read:** `<bb> check` writes this section, between `<!-- bigbang:reading -->` markers: files per source, how many were read, what was skipped and why. Don't write or change it. `/gravity` keeps it as it is.
 
 **open-questions.md**
-A numbered list. Each item:
-- what is unknown or contradictory;
-- the sources involved, with citations;
-- who could answer, if the owners are known.
+What the team should settle or write down. Start with a sentence for non-technical readers, and link to the risks on `security.md` if there are any. Then exactly these three sections, each a numbered list, or "None.":
+
+```markdown
+## Contradictions
+
+1. **How long can a customer return a book?** The guide says 30 days [docs:returns.md#L8]. The returns job closes orders after 14 days [orders-service:src/returns.ts#L40]. The code wins; the guide needs a fix.
+
+## Unknown
+
+2. **How long are backups kept?** The backup job is defined, but no retention is set [platform:backup.tf#L3-L20]. The platform team may know. Searched: "backup retention", "retention days", "lifecycle rule"
+
+## Not read
+
+3. **The operations wiki** couldn't be reached: its MCP server isn't connected.
+```
+
+- **Contradictions:** two places in the sources disagree. Cite both sides, say which one the code or config supports, and what needs fixing. Every claim with the verdict `contradiction` is here, and nothing else: for one you find while writing, first add a verdict to `.bigbang/notes/compare.md` as `X1: contradiction [place] [place] <why both can't be true>`.
+- **Not a contradiction:** two programs or environments with their own settings, an old and a new way that both still work, or a detail that one place leaves out. If it matters, it belongs on the page of that component.
+- **Unknown:** something a reader needs that no source answers. **Search first, in at least two ways, and open what looks like an answer.** End the item with `Searched: "…", "…"`, the words exactly as you searched them. Claims with the verdict `unsure` belong here too. If the search finds the answer, it isn't a question: put the answer on its page.
+- **Not read:** sources that failed, and material left out that could matter, such as files over the reading limit.
+- Name who could answer, if the owners are known.
+- **Not here:** what is missing from bigbang's own setup, such as "the T0 has no environments". Say that in the report.
 
 This page is valuable: it tells the team what to document.
 
@@ -305,7 +324,7 @@ What changed in the project, written for everyone: product and business readers 
 
 ## manifest.json
 
-Written last. The format:
+Written last, after the pages. Leave `hash` out: `<bb> check` fills it in. The format:
 
 ```json
 {
@@ -381,7 +400,7 @@ Written last. The format:
 | `questions` | `open-questions.md` |
 | `changelog` | `changelog.md` |
 
-`hash` is the SHA-256 of the page file as written, with LF line endings. `/gravity` compares it with the file on disk to notice hand edits, after turning CRLF into LF, so a checkout on Windows doesn't look like an edit. Compute it after the page is final. Write every file bigbang produces with LF line endings.
+`hash` is the SHA-256 of the page file as written, with LF line endings. `/gravity` compares it with the file on disk to notice hand edits, after turning CRLF into LF, so a checkout on Windows doesn't look like an edit. `<bb> check` computes it; without the script, compute it after the page is final. Write every file bigbang produces with LF line endings.
 
 ## The .bigbang folder
 
@@ -392,20 +411,28 @@ Written last. The format:
   T0.last.yaml           the T0 at the last completed run (resolved,
                          with the base merged in, when it uses extends);
                          /gravity diffs T0 against it                   committed
+  run.json               the receipt of the last completed run: files
+                         read per source, skips with their reasons,
+                         searches, and a hash of every page             committed
   inventory/<id>.json    file list with hashes, for local sources
                          that are not in a git work tree, and the page
                          list of wiki spaces read by page tree          committed
   .gitignore             contains: cache/ and notes/
   cache/                 clones and snapshots, only when the project
                          is not in a hub and BIGBANG_CACHE is not set   not committed
-  notes/                 working notes                                  not committed
+  notes/                 working notes: per source, the verdicts
+                         (compare.md), the page plan (page-plan.md), facts
+                         left out on purpose (left-out.md), and the
+                         script's own progress and logs in run/         not committed
 ```
 
 In a hub, clones and snapshots go into the shared `<hub>/.bigbang-cache/` instead, or wherever `BIGBANG_CACHE` points ("Where fetched material goes" in `sources.md`).
 
 The committed files are all `/gravity` needs. Anyone who checks out the project folder can run it, on any machine. The cache is filled again as needed.
 
-**inventory/\<id\>.json.** Every file read from the source after excludes, with its hash:
+**run.json** is written by `<bb> finish` when every check has passed, and only then. `npx bigbang-kb announce` and `npx bigbang-kb verify` compare it with the files on disk, without AI, and refuse a knowledge base that doesn't match. Never write or edit it. Pages may be edited by hand afterwards: they are named as edited, and must still have valid links and citations. A knowledge base without a receipt can be published, and is reported as "not verified".
+
+**inventory/\<id\>.json.** Every file of the source after the excludes, read or not, with its hash:
 
 ```json
 {
@@ -491,11 +518,13 @@ Git sources don't need one: `/gravity` uses `git diff` between revisions.
 }
 ```
 
+**Who writes what:** `<bb> start` creates the file. You add `sources`, `collections` and `install`. `<bb> finish` writes the rest: `status`, `finished`, `t0_hash`, `files_read`, `completed_steps` and `history`.
+
 **Fields:**
 - **`status`** is one of:
   - `in-progress`: a bang is running or was interrupted;
   - `updating`: a gravity run is in progress or was interrupted;
-  - `complete`.
+  - `complete`: set by `<bb> finish` only.
 - **`kind`** is one of:
   - `local`: a local path not in a git work tree;
   - `local-git`: a local path inside a git work tree;
@@ -509,7 +538,7 @@ Git sources don't need one: `/gravity` uses `git diff` between revisions.
   - `git`: the commit SHA;
   - `local-git`: the commit SHA, with `-dirty` added when there were uncommitted changes;
   - all other kinds: `sha256:` plus a content hash.
-- **`files_read`** counts the files whose content was used: opened, or searched with at least one match. Files that were only listed don't count.
+- **`files_read`** counts the files whose content was used: handed out by the script, or opened. Files that were only listed or searched don't count.
 - **`t0_hash`** is the SHA-256 of `T0.last.yaml`: the T0's bytes, or the resolved T0 when it uses `extends`. `/gravity` uses it to notice that T0 (or its base) changed.
 - **`extends`** is the base file's path relative to the T0, or `null`.
 - **Shared sources** also record their usage, e.g.:
@@ -532,7 +561,7 @@ Git sources don't need one: `/gravity` uses `git diff` between revisions.
 - **`install.path`** is relative to `<root>` (the T0's folder), e.g. `../../.claude/skills/sample`, or absolute when no relative path exists. It is `null` if not installed.
 - **`history`** gets one entry per completed run, oldest first. `pages` is the number of pages written or changed in that run.
 
-**Write the revisions last during gravity.** During a `/gravity` run, source revisions, `t0_hash`, `T0.last.yaml`, inventories and provenance are updated only in its final step. An interrupted gravity run therefore leaves the last completed state in place, and running it again is always safe.
+**Write the revisions last during gravity.** During a `/gravity` run, source revisions, `t0_hash`, `T0.last.yaml`, inventories and provenance are updated only in its final step, just before `<bb> finish`. An interrupted gravity run therefore leaves the last completed state in place, and running it again is always safe.
 
 ## .bigbang/provenance.json
 

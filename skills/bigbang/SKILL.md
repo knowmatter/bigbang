@@ -13,15 +13,23 @@ bigbang turns one project's scattered engineering artifacts into:
 
 All three are written **next to the T0.yaml**. The project skill is also installed into the AI tool you are running in, when possible.
 
-This skill is instructions only. Use whatever your tool offers to read files, list folders, run shell commands, fetch URLs and call MCP servers. Where a step names an optional capability (such as subagents) and your tool lacks it, do the step the plain way.
+**A script leads the run; you read, judge and write.** The script comes with this skill and needs only Node.js 18 or later, no install. It checks the T0, hands you the files to read, records what was read and searched, and checks the result. `<bb>` below means `node <skill>/scripts/bb.mjs`, run from the hub or the project folder.
+
+- **Do what it prints, and don't work around it.** Every command ends with what to do next. When it refuses, fix what it names.
+- **Only `<bb> finish` completes a run.** Never set `"status": "complete"` in `state.json`, and never write `T0.last.yaml` or `run.json` yourself. The publish step checks them again.
+- **Never report what the script didn't confirm.** Say "unchanged", "read" or "checked" only when its output says so.
+- **No Node.js, or no shell?** Check with `node --version`. Then follow "Without the script" at the end of this file.
+
+For everything else, use whatever your tool offers to read and write files, run shell commands, fetch URLs and call MCP servers. Where a step names an optional capability (such as subagents) and your tool lacks it, do the step the plain way.
 
 Files in this skill folder (`<skill>` below means the folder containing this SKILL.md):
 
 | File | Read it when |
 |---|---|
+| `scripts/bb.mjs` | Never needed: run it. `<bb> --help` lists its commands |
 | `T0.yaml` | Writing a new T0 (the template) |
 | `examples/large-project.T0.yaml`, `examples/hub.T0.base.yaml` | Writing a T0 for a large project, or a base T0 (`projects/T0.base.yaml`) |
-| `t0.schema.json` | Step 1, checking a T0 |
+| `t0.schema.json` | Looking up a T0 key; the script checks the T0 against it |
 | `references/sources.md` | Steps 3 and 4, reading sources |
 | `references/safety.md` | Before step 3, and before writing any KB file |
 | `references/knowledgebase.md` | Step 5, writing the KB |
@@ -56,7 +64,7 @@ The text after `/bigbang` decides what to do:
 5. **Restore the human notes.** Put each human block back into the same page and section, if they still exist. List any block that couldn't be placed.
 6. **Restore the changelog.** Put the saved changelog entries back below the new bang entry.
 
-**If `.bigbang/state.json` exists with `"status": "in-progress"`**, a previous run was interrupted. Offer to resume from the first step not listed in `completed_steps`, reusing the cache and `.bigbang/notes/`.
+**If `.bigbang/state.json` exists with `"status": "in-progress"`**, a previous run was interrupted. Offer to continue it: `<bb> start <slug>` and then `<bb> next` pick up where it stopped, with everything already read and noted.
 
 **If it says `"status": "updating"`**, a `/gravity` run was interrupted. The knowledge base is intact, so suggest running `/gravity` again rather than a new bang.
 
@@ -66,36 +74,25 @@ Below, `<root>` means the folder that contains the T0.yaml, and `<slug>` is the 
 
 ### Step 1: Load and check the T0
 
-1. Parse the YAML. Check it against `<skill>/t0.schema.json`. Report every violation with its path (e.g. `sources.project.api: 'from' is required`) and stop. A file with `base: true` is a base for other T0s, not a project: say so and stop.
-2. **Resolve `extends`.** If set, load the base file (relative to the T0) and check it against the schema too. It must have `base: true`. Merge it in:
-   - maps (`environments`, `glossary`, `sources.shared`, `sources.docs`, `live`, `safety`, `knowledgebase`) merge by key, with the project T0 winning;
-   - `conventions` are joined, base first.
+Run `<bb> start <what the user typed>`: a project name or a path, or nothing. It
 
-   Every later step works on this **resolved T0**. Remember the base's path; it is recorded in `state.json`.
-3. Then run the checks the schema can't do:
-   - **Unique ids.** Source ids are unique across all sections. Repo ids from collections are checked after expansion in step 2.
-   - **Environments exist.** Every `env` on a source, `env` on a live system and key of `urls` (other than `all`) is an id in `environments`, when `environments` is set.
-   - **References resolve.** Every `<id>:<path>` form in a `from` points to an id that exists.
-   - **Env vars are set.** Every `${env:NAME}` used anywhere is set in the environment. Check that it exists; never print its value.
-   - **Local paths exist.** Every local path in `from` exists, resolved relative to `<root>`.
-4. Derive the slug from `project.slug`, else from `project.name`:
-   - lowercase it;
-   - replace each run of characters other than `a-z0-9` with `-`;
-   - trim `-` from both ends.
-5. Fill defaults for omitted settings:
-   - `knowledgebase`: `depth: standard`, `diagrams: mermaid`, `html: false`;
-   - `assistant`: `name: <slug>`, `install: true`;
-   - `gravity`: `triggers: [manual]`;
-   - `safety`: `redact_secrets: true`, `commands: ask`, `live: allow`;
-   - sources in `shared`: `depth: quick` unless they set their own.
+- finds the hub and the T0, checks it against the schema and merges its base (`extends`);
+- checks what the schema can't: unique ids, environments, references, environment variables, local paths;
+- compares the T0 key by key with the last completed run;
+- begins the run: `.bigbang/state.json` with `"status": "in-progress"`, `.bigbang/.gitignore` and `.gitattributes`.
 
-On any error, stop before reading any source. Quote the offending key and say how to fix it.
+If it reports problems, pass them on with how to fix each, and stop. Nothing has been read yet.
+
+The rules it applies, for reference:
+- **Merging a base:** maps (`environments`, `glossary`, `sources.shared`, `sources.docs`, `live`, `safety`, `knowledgebase`) merge by key, with the project's T0 winning; `conventions` are joined, base first. Every later step works on this **resolved T0**.
+- **Slug:** `project.slug`, else `project.name` in lowercase, with each run of other characters than `a-z0-9` replaced by `-`.
+- **Defaults:** `knowledgebase`: `depth: standard`, `diagrams: mermaid`, `html: false`; `assistant`: `name: <slug>`, `install: true`; `gravity`: `triggers: [manual]`; `safety`: `redact_secrets: true`, `commands: ask`, `live: allow`; sources in `shared`: `depth: quick`.
 
 ### Step 2: Show the run plan
 
 First **expand collections** (`references/sources.md`, "Collections"): list the repos of every source whose `from` is a whole project, org, group or folder, apply `repos`, skip archived repos, and turn each repo into its own source with the repo name (plus `prefix`) as its id. If an expanded id clashes with another source, stop and suggest a `prefix`.
 
-Show the user, in one message:
+Show the user, in one message, what `start` printed plus the expanded collections:
 
 - the project name and slug, the base file if `extends` is used, and the output folders (`<root>/knowledgebase`, `<root>/skills/<slug>`, `<root>/.bigbang`);
 - the cache folder that clones and snapshots will go into ("Where fetched material goes" in `references/sources.md`), and the repos already in it;
@@ -109,15 +106,11 @@ Then say that you are starting, e.g. "Downloading 1 repository and building the 
 
 **The one exception is `$ command` sources**, which run arbitrary commands on the user's machine. If the plan has any and `safety.commands` is `ask`, ask once before starting. A yes covers the commands listed; on a no, mark those sources as skipped and carry on with the rest. If it is `deny`, mark them as skipped without asking.
 
-Then create `<root>/.bigbang/` and write `state.json` with `"status": "in-progress"` and `"completed_steps": []` (format in `references/knowledgebase.md`). Write `<root>/.bigbang/.gitignore` containing `cache/` and `notes/`. Write `<root>/.gitattributes` containing `* text=auto eol=lf`, unless it exists, so git keeps LF line endings in the T0, the knowledge base and the state on every machine.
-
-After each step below, append its number to `completed_steps`.
-
 ### Step 3: Acquire sources
 
 Follow `references/sources.md` and `references/safety.md`.
 
-- Each source gets a kind and a revision, recorded in `state.json`:
+- **Record every source in `state.json`** as soon as you have it (format in `references/knowledgebase.md`). The script finds the files through it, and `<bb> next` names any source that is missing or doesn't match. Each source gets a kind and a revision:
   - git: the commit SHA;
   - a local path inside a git work tree: its HEAD SHA;
   - anything else: a content hash, or the fetch time plus ETag.
@@ -128,26 +121,40 @@ Follow `references/sources.md` and `references/safety.md`.
 - Collections: record the expanded repo list in `state.collections.<id>` (format in `references/knowledgebase.md`).
 - **A source that fails is recorded and skipped; the run continues.** Failures include a clone error, missing MCP server, denied command or HTTP error. Record the reason in `state.json` and say it in `sources.md` and `open-questions.md`. Stop the run only if every source failed.
 
-### Step 4: Survey each source
+### Step 4: Read and compare
 
-For each acquired source, follow the survey checklist in `references/sources.md`. Write compact notes to `<root>/.bigbang/notes/<id>.md`:
+Run `<bb> next`, do what it asks, and run it again, until it asks for the page plan (step 5).
 
-- what it is;
-- its components and entry points;
-- artifacts found, with paths;
-- key facts with `path#Lline` citations;
-- what it **seems to be and how it relates to the rest**: its role (API, batch job, library, front end, gateway config, access policy, database migrations, deployment config, documentation), whether it is internal or external, which components it configures or depends on, and where it is deployed. Give the evidence for each, e.g. `deploy/habitat/plan.sh#L3` or "name ends in -gw and routes to booking-api";
-- anything unclear.
+**Read everything it prints.** Don't cut its output with `head` or `tail`: you would take notes on something you never saw. If your tool cuts long output, ask for smaller packets with `--again --max-chars 8000`.
 
-A source can hold several components (a monorepo). Find them first and note each one: every component gets its own page in step 5 ("Components" in `references/knowledgebase.md`).
+**Reading.** The script chooses the files that must be read (`references/sources.md`, "Depth") and prints them in packets, with line numbers and secrets removed.
 
-Notes on `shared` sources cover only what this project uses: which repos use it at which version, the version read, the parts of the API it calls, the settings it configures. In every source, including READMEs and `docs/` folders inside code repos, record where docs disagree with the code.
+- **Write the notes for each packet** to the file it names, before you ask for the next one. For every file: the facts the pages will need, each with its line, or "nothing relevant". `references/sources.md`, "Survey checklist", says what to look for in each kind of file.
+- **Mark claims with `CHECK:`** when a document says something code or config can confirm: a supported version or feature, a default, a port, encryption, a limit, who may do what. You will be asked to verify each one.
+- **Mark `CONFLICT:`** when two places disagree, including a README that disagrees with the code next to it.
+- **When a source is finished,** write its summary to `<root>/.bigbang/notes/<id>.md`: what it is, its components and entry points, and what it **seems to be and how it relates to the rest**, with the evidence ("Inferring roles and relations" in `references/sources.md`). A source can hold several components (a monorepo): name each one, because every component gets its own page.
+- **Leave a file out only for a good reason:** `<bb> next --skip <id>:<path or glob> --reason "<why>"`. The reason is published on the sources page. "To save time" isn't one.
+- Notes on `shared` sources cover only what this project uses: which repos use it at which version, the version read, the parts of the API it calls, the settings it configures.
 
-Keep the notes factual and short, about 100–300 lines per source. They are your working memory. **Later steps build the KB from the notes**, and open source files only to confirm a detail or get a citation. That keeps large projects within your context window.
+If your tool can run subagents, let them read at the same time, one per source: `<bb> next --source <id>`. For a large source, use several, each with its own `--worker <name>`. Give each one this step's instructions. This also keeps your own context small, because **later steps work from the notes**.
 
-If your tool can run subagents or parallel tasks, survey sources in parallel, one per source, each writing its own notes file. Otherwise go one at a time.
+**Comparing.** When everything is read, `next` lists claims from the documentation next to the places that may contradict them. Look each one up in the code or config with `<bb> search` and `<bb> open`, and write a verdict: `contradiction`, `fine` or `unsure`, with the place that settles it. A contradiction means both places can't be true. Two programs with their own settings, or an old and a new way that both still work, are `fine`.
+
+**Two more commands, here and in step 5:**
+- `<bb> search "<words>"` searches every file of every source, also those that weren't read.
+- `<bb> open <id>:<path>#L10-L80` reads a file or a part of it.
+
+Use these rather than your tool's own search and file reading for sources: they apply the excludes and the redaction, and they are recorded.
 
 ### Step 5: Write the knowledge base
+
+Keep running `<bb> next`. It leads the writing too:
+
+1. **The page plan.** Write `<root>/.bigbang/notes/page-plan.md`: which component, API and database pages this project needs, and the folders or files each one is about. Found another component later? Add it to the plan.
+2. **One page at a time.** For each page, `next` prints what it must contain and your own notes for it. By now you no longer have most of what you read in view, so **write from these notes, not from memory**, and look up details with `<bb> search` and `<bb> open`. Write the page, then run `next` again.
+3. **What reached no page.** At the end, `next` lists the files whose facts are cited nowhere. Add what a reader would look for. For the rest, say why in `<root>/.bigbang/notes/left-out.md`.
+
+**Never write that something "was not checked" or "isn't in the lines read".** Check it. The script refuses such sentences.
 
 Follow `references/knowledgebase.md` for:
 - the fixed layout and page format;
@@ -159,7 +166,12 @@ Apply redaction (`references/safety.md`) to everything you write.
 
 Inferences become part of the KB, not guesses hidden in prose: each component's role, exposure, related sources and the evidence for them go into `manifest.json` and onto its page. `notes` in the T0 override any inference.
 
-Write the first entry of `changelog.md`. Then **check the citations** ("Check the citations" in `references/knowledgebase.md`): every cited path exists and every line range is within its file, and a sample of cited lines says what the page claims. Fix what fails. Write `manifest.json` last, listing every page with its hash.
+**Before you call something unknown, search for it** in at least two ways, and open what looks like an answer. `open-questions.md` keeps contradictions, unknowns and things you didn't read apart; its format is in `references/knowledgebase.md`.
+
+Write the first entry of `changelog.md`, and `manifest.json` last. Then:
+
+1. **Run `<bb> check`.** It checks the citations, links, pages, manifest and open questions, and that every page got its notes. It also fills in the page hashes and adds what was read to `sources.md`. Fix what it reports until it passes.
+2. **Check by reading,** for a sample of about 15 citations spread over the pages, that the cited lines say what the page claims (`<bb> open`). The script can't judge that.
 
 ### Step 6: Write the project skill
 
@@ -176,16 +188,14 @@ Only if `knowledgebase.html` is true: follow `references/html.md` and write `<ro
 ### Step 9: Finish
 
 1. Write `<root>/.bigbang/provenance.json` (format in `references/knowledgebase.md`).
-2. Write the T0 to `<root>/.bigbang/T0.last.yaml`, so `/gravity` can compare against it. Without `extends`, copy it byte for byte. With `extends`, write the **resolved** T0 (base merged in) as YAML, so a change to the base also shows up as a T0 change.
-3. Update `state.json`:
-   - set `"status": "complete"`;
-   - record the finish time;
-   - add a `history` entry for this run.
-4. **Publish to universe.** From the hub root, run `npx bigbang-kb announce <slug>`. It sends the knowledge base to a universe if one is configured (`BIGBANG_UNIVERSE_URL`) or running on this machine, and does nothing otherwise. The universe then creates or updates the project's agent. If Node isn't available, skip this and say that `npx bigbang-kb announce <slug>` publishes later. A failure here never fails the run: report it in one line.
-5. Report to the user, briefly:
+2. **Run `<bb> finish`.** It repeats all checks. When they pass, it completes `state.json`, writes `T0.last.yaml` for `/gravity` to compare against, and writes the receipt `run.json`. When they don't, it says what to fix; the run isn't complete until it passes.
+3. **Publish to universe.** From the hub root, run `npx bigbang-kb announce <slug>`. It sends the knowledge base to a universe if one is configured (`BIGBANG_UNIVERSE_URL`) or running on this machine, and does nothing otherwise. The universe then creates or updates the project's agent. If Node isn't available, skip this and say that `npx bigbang-kb announce <slug>` publishes later. A failure here never fails the run: report it in one line. The one to act on is "didn't pass the check": run `<bb> check`, fix it, and run `<bb> finish` again.
+4. Report to the user, briefly, with the numbers `finish` printed:
    - the pages written, as a count plus the path to `index.md`;
+   - how many files were read, and what was skipped or over the limit and why;
    - the sources skipped and why;
-   - the number of open questions;
+   - the number of contradictions and unknowns, and the one or two that matter most;
+   - what bigbang itself is missing, such as environments or live systems in the T0. This belongs here, not on `open-questions.md`;
    - if the T0 has no `environments` and the KB inferred some, a ready-to-paste `environments:` block for the T0, so the next run can rely on it;
    - where the skill was installed and how to call it (`/<slug>`);
    - what the publish step said, in one line, e.g. "Published to universe: agent Online Boutique created", or "No universe found";
@@ -196,7 +206,7 @@ Only if `knowledgebase.html` is true: follow `references/html.md` and write `<ro
 
 - **Never invent.** Every fact in the KB comes from a source, a convention or a note in the T0, and carries a citation. Mark inferences as `(inferred)` and record their evidence. If a page or section has no source material, leave it out and add it to `open-questions.md`.
 - **Read-only towards sources.** Never modify, commit to, or push to a source repo, wiki, database or any system you read from.
-- **Live systems are not sources.** bigbang does not read logs, metrics or tickets to build the KB. It may note identifiers that a live system exposes (log index names, dashboard names, alert rules) when they are in the sources or a quick read-only listing shows them, never data. Don't run commands other than those in `$ command` sources, plus read-only helpers: `git clone`, `git rev-parse`, `git log`, listing files and computing hashes. The one exception is the publish step's `npx bigbang-kb announce`.
+- **Live systems are not sources.** bigbang does not read logs, metrics or tickets to build the KB. It may note identifiers that a live system exposes (log index names, dashboard names, alert rules) when they are in the sources or a quick read-only listing shows them, never data. Don't run commands other than those in `$ command` sources, plus this skill's script and read-only helpers: `git clone`, `git rev-parse`, `git log`, listing files and computing hashes. The one exception is the publish step's `npx bigbang-kb announce`.
 - **Schema, not data.** For databases, read structure only. Never read or copy row data.
 - **No secrets in output.** Follow `references/safety.md`. Never print secrets in chat either.
 - **Paths.** Resolve paths in T0 relative to `<root>`. Write paths in the KB and state files with forward slashes, relative to `<root>` or to the source root.
@@ -204,3 +214,13 @@ Only if `knowledgebase.html` is true: follow `references/html.md` and write `<ro
 - **Tell the user about their project, not about your work.** Keep progress messages short and say what is happening ("Reading 12 services…"). Leave out internal checks, retries that succeeded and how you read the command. Always report what affects the result: skipped or failed sources, and anything the user must fix.
 - **Say "run bigbang" to the user,**.
 - **Ask, don't guess, about scope.** Ask the user when something about scope is ambiguous, e.g. a monorepo with unrelated projects. Don't ask about things you can find out by reading.
+
+## Without the script
+
+Only when Node.js 18 or later isn't available, or your tool can't run commands. The knowledge base is the same; what is lost is the proof of what was read.
+
+- **Step 1:** check the T0 against `<skill>/t0.schema.json` and the rules in step 1 yourself. Create `.bigbang/` with `state.json` (`"status": "in-progress"`, `"completed_steps": []`, format in `references/knowledgebase.md`) and `.gitignore` (`cache/` and `notes/`), and `.gitattributes` (`* text=auto eol=lf`) next to the T0. After each step, append its number to `completed_steps`; a resumed run starts at the first one missing.
+- **Step 4:** list each source's files, apply the excludes (`references/safety.md`), and read every file that `references/sources.md`, "Depth", names for the configured depth, **in full**. Write the notes per source to `.bigbang/notes/<id>.md`. Then take the claims you marked `CHECK:` and `CONFLICT:` and look each one up.
+- **Step 5:** before you write a page, reread the notes that belong to it; don't write from memory. At the end, go through all notes once more and add what is on no page. Search all sources before calling anything unknown. Check every citation by hand: the path exists, the lines are within the file. Compute the page hashes for `manifest.json`.
+- **Step 9:** copy the T0 to `.bigbang/T0.last.yaml` (with `extends`, the resolved T0 as YAML), set `state.json` to `"status": "complete"` with the finish time and a `history` entry. Don't write `run.json`.
+- **Say so:** add the line "What was read wasn't checked by bigbang's script." to `sources.md`, and tell the user the same.

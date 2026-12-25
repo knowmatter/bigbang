@@ -1,0 +1,465 @@
+{
+ "about": "T0 documents that must be valid, and ones that must not. Used by validate_t0.py and test_skill.mjs, so both validators agree.",
+ "valid": [
+  {
+   "name": "minimal T0",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "app": "../my-app"
+     }
+    }
+   }
+  },
+  {
+   "name": "collection",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "all": {
+       "from": "https://git.example.com/projects/X",
+       "repos": [
+        "*",
+        "!*-poc"
+       ],
+       "prefix": "x-",
+       "per_repo": {
+        "old": {
+         "notes": "legacy"
+        },
+        "*-lib": {
+         "depth": "quick"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "env list",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "a": {
+       "from": "./a",
+       "env": [
+        "prod"
+       ]
+      }
+     }
+    },
+    "environments": {
+     "prod": {
+      "name": "P",
+      "sites": [
+       "a",
+       "b"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "live string",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "app": "../my-app"
+     }
+    },
+    "live": {
+     "tickets": "mcp://tracker/projects/X"
+    }
+   }
+  },
+  {
+   "name": "live urls only",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "app": "../my-app"
+     }
+    },
+    "live": {
+     "apm": {
+      "urls": {
+       "all": "https://apm.example.com"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "conventions",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "app": "../my-app"
+     }
+    },
+    "conventions": [
+     "a fact"
+    ]
+   }
+  },
+  {
+   "name": "extends",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "app": "../my-app"
+     }
+    },
+    "extends": "../T0.base.yaml"
+   }
+  },
+  {
+   "name": "base minimal",
+   "t0": {
+    "bigbang": 1,
+    "base": true,
+    "live": {
+     "logs": "mcp://logs"
+    }
+   }
+  },
+  {
+   "name": "base with shared",
+   "t0": {
+    "bigbang": 1,
+    "base": true,
+    "sources": {
+     "shared": {
+      "lib": "./lib"
+     }
+    }
+   }
+  },
+  {
+   "name": "safety.live",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "app": "../my-app"
+     }
+    },
+    "safety": {
+     "live": "ask"
+    }
+   }
+  }
+ ],
+ "invalid": [
+  {
+   "name": "missing sources",
+   "t0": {
+    "bigbang": 1,
+    "project": "X"
+   }
+  },
+  {
+   "name": "typo depht",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "app": "../my-app"
+     }
+    },
+    "knowledgebase": {
+     "depht": "quick"
+    }
+   }
+  },
+  {
+   "name": "bad depth value",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "app": "../my-app"
+     }
+    },
+    "knowledgebase": {
+     "depth": "fast"
+    }
+   }
+  },
+  {
+   "name": "old group repos",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "repos": {
+      "a": "./a"
+     }
+    }
+   }
+  },
+  {
+   "name": "old group infra",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "a": "./a"
+     },
+     "infra": {
+      "b": "./b"
+     }
+    }
+   }
+  },
+  {
+   "name": "source missing from",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "a": {
+       "ref": "main"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "bad source id",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "My App": "./a"
+     }
+    }
+   }
+  },
+  {
+   "name": "schedule w/o cron",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "app": "../my-app"
+     }
+    },
+    "gravity": {
+     "triggers": [
+      "schedule"
+     ]
+    }
+   }
+  },
+  {
+   "name": "wrong version",
+   "t0": {
+    "bigbang": 2,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "app": "../my-app"
+     }
+    }
+   }
+  },
+  {
+   "name": "empty project section",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {}
+    }
+   }
+  },
+  {
+   "name": "empty sources",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {}
+   }
+  },
+  {
+   "name": "base with project",
+   "t0": {
+    "bigbang": 1,
+    "base": true,
+    "project": "X"
+   }
+  },
+  {
+   "name": "base with project sources",
+   "t0": {
+    "bigbang": 1,
+    "base": true,
+    "sources": {
+     "project": {
+      "a": "./a"
+     }
+    }
+   }
+  },
+  {
+   "name": "base with extends",
+   "t0": {
+    "bigbang": 1,
+    "base": true,
+    "extends": "x.yaml"
+   }
+  },
+  {
+   "name": "live empty object",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "app": "../my-app"
+     }
+    },
+    "live": {
+     "logs": {
+      "notes": "x"
+     }
+    }
+   }
+  },
+  {
+   "name": "live unknown key",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "app": "../my-app"
+     }
+    },
+    "live": {
+     "logs": {
+      "via": "mcp://l",
+      "index": "x"
+     }
+    }
+   }
+  },
+  {
+   "name": "env bad type",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "a": {
+       "from": "./a",
+       "env": 3
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "per_repo bad key",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "a": {
+       "from": "./a",
+       "per_repo": {
+        "x": {
+         "from": "./b"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "per_repo empty",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "a": {
+       "from": "./a",
+       "per_repo": {
+        "x": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "bad prefix",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "a": {
+       "from": "./a",
+       "prefix": "Auth-"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "safety.live bad",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "app": "../my-app"
+     }
+    },
+    "safety": {
+     "live": "sometimes"
+    }
+   }
+  },
+  {
+   "name": "conventions not list",
+   "t0": {
+    "bigbang": 1,
+    "project": "MyProject",
+    "sources": {
+     "project": {
+      "app": "../my-app"
+     }
+    },
+    "conventions": "a fact"
+   }
+  }
+ ]
+}

@@ -47,46 +47,8 @@ for p in [os.path.join(REPO, "README.md")] + sorted(glob.glob(os.path.join(REPO,
             check(f"{name} yaml block {i}", doc, True)
 
 # Schema tests: documents that must be valid, and ones that must not
-base = {"bigbang": 1, "project": "MyProject", "sources": {"project": {"app": "../my-app"}}}
-good = [
-  ("minimal T0", base),
-  ("collection", {**base, "sources": {"project": {"all": {"from": "https://git.example.com/projects/X",
-      "repos": ["*", "!*-poc"], "prefix": "x-", "per_repo": {"old": {"notes": "legacy"}, "*-lib": {"depth": "quick"}}}}}}),
-  ("env list", {**base, "environments": {"prod": {"name": "P", "sites": ["a", "b"]}},
-      "sources": {"project": {"a": {"from": "./a", "env": ["prod"]}}}}),
-  ("live string", {**base, "live": {"tickets": "mcp://tracker/projects/X"}}),
-  ("live urls only", {**base, "live": {"apm": {"urls": {"all": "https://apm.example.com"}}}}),
-  ("conventions", {**base, "conventions": ["a fact"]}),
-  ("extends", {**base, "extends": "../T0.base.yaml"}),
-  ("base minimal", {"bigbang": 1, "base": True, "live": {"logs": "mcp://logs"}}),
-  ("base with shared", {"bigbang": 1, "base": True, "sources": {"shared": {"lib": "./lib"}}}),
-  ("safety.live", {**base, "safety": {"live": "ask"}}),
-]
-for n, d in good: check(n, d, True)
-bad = [
-  ("missing sources", {"bigbang": 1, "project": "X"}),
-  ("typo depht", {**base, "knowledgebase": {"depht": "quick"}}),
-  ("bad depth value", {**base, "knowledgebase": {"depth": "fast"}}),
-  ("old group repos", {**base, "sources": {"repos": {"a": "./a"}}}),
-  ("old group infra", {**base, "sources": {"project": {"a": "./a"}, "infra": {"b": "./b"}}}),
-  ("source missing from", {**base, "sources": {"project": {"a": {"ref": "main"}}}}),
-  ("bad source id", {**base, "sources": {"project": {"My App": "./a"}}}),
-  ("schedule w/o cron", {**base, "gravity": {"triggers": ["schedule"]}}),
-  ("wrong version", {**base, "bigbang": 2}),
-  ("empty project section", {**base, "sources": {"project": {}}}),
-  ("empty sources", {**base, "sources": {}}),
-  ("base with project", {"bigbang": 1, "base": True, "project": "X"}),
-  ("base with project sources", {"bigbang": 1, "base": True, "sources": {"project": {"a": "./a"}}}),
-  ("base with extends", {"bigbang": 1, "base": True, "extends": "x.yaml"}),
-  ("live empty object", {**base, "live": {"logs": {"notes": "x"}}}),
-  ("live unknown key", {**base, "live": {"logs": {"via": "mcp://l", "index": "x"}}}),
-  ("env bad type", {**base, "sources": {"project": {"a": {"from": "./a", "env": 3}}}}),
-  ("per_repo bad key", {**base, "sources": {"project": {"a": {"from": "./a", "per_repo": {"x": {"from": "./b"}}}}}}),
-  ("per_repo empty", {**base, "sources": {"project": {"a": {"from": "./a", "per_repo": {"x": {}}}}}}),
-  ("bad prefix", {**base, "sources": {"project": {"a": {"from": "./a", "prefix": "Auth-"}}}}),
-  ("safety.live bad", {**base, "safety": {"live": "sometimes"}}),
-  ("conventions not list", {**base, "conventions": "a fact"}),
-]
-for n, d in bad: check(n, d, False)
+cases = json.load(open(os.path.join(REPO, "scripts", "t0_cases.json"), encoding="utf-8"))
+for c in cases["valid"]: check(c["name"], c["t0"], True)
+for c in cases["invalid"]: check(c["name"], c["t0"], False)
 print("FAILURES:", fails)
 sys.exit(1 if fails else 0)

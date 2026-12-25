@@ -9,7 +9,13 @@ description: Keeps a bigbang knowledge base and project skill up to date. Detect
 
 gravity ships with bigbang and depends on it. `<bigbang>` below means the `bigbang` skill folder next to this one (`../bigbang/` from this file). If it isn't there, stop and tell the user to install bigbang alongside gravity.
 
-This skill is instructions only. Use whatever your tool offers to read files, list folders, run shell commands, fetch URLs and call MCP servers.
+`<bb>` below means `node <bigbang>/scripts/bb.mjs`, bigbang's script, run from the hub or the project folder. It needs Node.js 18 or later and no install. It compares the T0, searches the sources, and checks the result.
+
+- **Never say "unchanged" about the T0 unless `<bb> start` said so.**
+- **Only `<bb> finish` completes a run.** Never set `"status": "complete"` in `state.json`, and never write `T0.last.yaml` or `run.json` yourself.
+- **No Node.js, or no shell?** Do these steps by hand, as `references/change-detection.md` and "Without the script" in `<bigbang>/SKILL.md` say. Delete `.bigbang/run.json` if it exists, because it no longer matches, and say in the report that the result wasn't checked by bigbang's script.
+
+For everything else, use whatever your tool offers to read and write files, run shell commands, fetch URLs and call MCP servers.
 
 | File | Read it when |
 |---|---|
@@ -48,11 +54,11 @@ Names and `--all` find the hub the same way bigbang does ("Finding the hub" in `
    - **Missing:** there is no knowledge base yet. Suggest `/bigbang` and stop.
    - **`status: in-progress`:** a bang was interrupted. Suggest `/bigbang` to resume it, and stop.
    - **`status: updating`:** a previous gravity run was interrupted. That's fine: carry on. The last completed state is still in place (see "Write the revisions last" in `knowledgebase.md`). Remember the `gravity.pages_written` list from the state: step 5 needs it.
-2. **Check the T0** exactly as `<bigbang>/SKILL.md` step 1 does: schema, resolving `extends`, unique ids, environments, references, env vars, local paths. On an error, stop.
+2. **Check the T0:** run `<bb> start <project>`. It checks the T0 and its base, and compares it with the last completed run. It changes nothing here, because a knowledge base exists. If it reports problems, pass them on and stop.
 
 ### Step 2: What changed in the T0
 
-Follow `references/change-detection.md` § T0. Compare the resolved T0 with `.bigbang/T0.last.yaml`.
+The output of `<bb> start` lists every key that changed, old → new, or says "unchanged". Follow `references/change-detection.md` § T0 for what each change means.
 
 ### Step 3: What changed in the sources
 
@@ -91,7 +97,7 @@ For every page you're about to update or delete:
 ### Step 6: Show the plan
 
 Show, in one message:
-- the T0 changes, key by key with old → new values, or "T0 unchanged (compared with T0.last.yaml)" (including its base file, if it uses `extends`);
+- the T0 changes, key by key with old → new values, or "T0 unchanged", exactly as `<bb> start` reported it (it includes the base file, if the T0 uses `extends`);
 - repos added to or removed from collections;
 - the changed sources, with old → new revision and the number of files;
 - the pages to update, add and delete, each with a short reason;
@@ -112,7 +118,9 @@ For each changed source, acquire the new revision as in `<bigbang>/references/so
 
 Write focused notes to `.bigbang/notes/<id>.md`. Cover only the changes: what each added, modified or deleted file means, with `path#L` citations. **The existing KB pages are your baseline**, so you don't need to re-survey unchanged parts.
 
-For new sources from step 2, run the full bigbang survey.
+For new sources from step 2, read every file bigbang's depth table names ("Depth" in `<bigbang>/references/sources.md`), and take notes as in its survey.
+
+`<bb> search "<words>"` searches every file of every source, and `<bb> open <id>:<path>#L10-L80` reads a part of one, without excluded files and secrets. They work once the source is fetched and recorded in `state.json`. Before you call something unknown, search for it in at least two ways.
 
 ### Step 8: Update the pages
 
@@ -129,15 +137,17 @@ Follow `<bigbang>/references/knowledgebase.md` for the format and the audience l
 - **Deleted pages:** remove them, and fix or remove every link to them in other pages.
 - **Redaction** runs again on everything you write.
 - **Cascade.** After the direct updates, apply the cascade rules in `impact.md` (index, overview, architecture, glossary, open questions, sources).
-- **Check the citations** of every page written in this run, as bigbang does ("Check the citations" in `knowledgebase.md`), against the new revisions. Fix what fails before step 9.
-- **Record progress.** After writing each page, add its path to `state.json` `gravity.pages_written`, so an interrupted run can resume.
+- **Leave "What was read" on `sources.md` as it is** (between the `<!-- bigbang:reading -->` markers). It describes the full bigbang run.
+- **Record progress.** After writing each page, add its path to `state.json` `gravity.pages_written`. An interrupted run can then resume, and the check in step 9 knows which pages are yours.
 
-### Step 9: Changelog and project skill
+### Step 9: Changelog, project skill and check
 
 1. **Add a changelog entry** at the top of `changelog.md`, in the format from `knowledgebase.md`:
    - **What changed in the project** comes first. Write it in plain language, leading with the effect on users or the business. Every item has a citation.
    - Then the pages updated, added and removed, and the source revision ranges.
 2. **Refresh the project skill** if `impact.md` says so. Re-fill the template as in `<bigbang>/references/project-skill.md` and write `<root>/skills/<slug>/SKILL.md`. If `state.install` records an installed copy, reinstall it as in `<bigbang>/references/install.md`.
+3. **Update `manifest.json`:** changed entries, removed pages gone, `generated` set to now. Leave the hashes alone: the check updates them for the pages in `gravity.pages_written` only, so hand edits on other pages stay visible.
+4. **Run `<bb> check`** and fix what it reports. Problems on pages you wrote block the run. Problems on other pages are warnings: mention them in the report, and fix one only if this run's changes caused it. Then read a sample of the citations you added, and confirm the cited lines say what the page claims.
 
 ### Step 10: HTML
 
@@ -152,17 +162,14 @@ Follow `<bigbang>/references/html.md`.
 
 Write these **last** (see "Write the revisions last" in `knowledgebase.md`):
 
-1. `manifest.json`: updated entries, new hashes, removed pages gone, `generated` set to now.
-2. `provenance.json`: replace the entries of every page written, and drop deleted pages.
-3. `inventory/<id>.json` for changed `local` sources. Delete inventories of removed sources.
-4. `T0.last.yaml`: the current T0, resolved with its base when it uses `extends` (as bigbang step 9).
-5. `state.json`:
-   - new revisions and `t0_hash`;
+1. `provenance.json`: replace the entries of every page written, and drop deleted pages.
+2. `inventory/<id>.json` for changed `local` sources. Delete inventories of removed sources.
+3. `state.json`:
+   - the new source revisions;
    - `collections` with the new repo lists;
    - removed sources gone;
-   - a `history` entry;
-   - `"status": "complete"`;
-   - remove the `gravity` field.
+   - `gravity.summary`: one plain sentence on what changed, for the history.
+4. **Run `<bb> finish`.** It checks once more. Then it sets the status, `t0_hash` and `history`, removes the `gravity` field, and writes `T0.last.yaml` and the receipt. If it reports a problem, fix it and run it again: the run isn't complete until it passes.
 
 **Publish to universe**, as in bigbang step 9: from the hub root, run `npx bigbang-kb announce <slug>`. The universe moves the project's agent to the updated knowledge base. It does nothing when no universe is configured or running on this machine, and a failure never fails the run. Skip it in unattended runs (see below).
 

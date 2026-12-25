@@ -1,0 +1,544 @@
+// Tests for the skill's scripts (skills/bigbang/scripts/), on a small made-up
+// bookshop. A stand-in for the AI writes the notes and pages.
+// Usage: node --test scripts/test_skill.mjs      (Node 18+, needs git)
+import test, { after, describe } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFile, execFileSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const REPO = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const BB = path.join(REPO, "skills", "bigbang", "scripts", "bb.mjs");
+const lib = (name) => import(pathToFileURL(path.join(REPO, "skills", "bigbang", "scripts", "lib", name)).href);
+const T0 = await lib("t0.mjs");
+const { redactLines } = await lib("redact.mjs");
+const { glob } = await lib("util.mjs");
+const { classify, sortFiles } = await lib("files.mjs");
+const { verifyProject, REQUIRED_PAGES, citationsOf } = await lib("verify.mjs");
+
+const work = fs.mkdtempSync(path.join(os.tmpdir(), "bigbang-test-"));
+after(() => fs.rmSync(work, { recursive: true, force: true }));
+
+const write = (root, files) => {
+  for (const [f, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+    fs.writeFileSync(path.join(root, f), Array.isArray(text) ? text.join("\n") + "\n" : text);
+  }
+};
+
+const SPEC = {
+  openapi: "3.0.0", info: { title: "Shop API", version: "2.1.0" },
+  paths: Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`/books/${i}`, { get: { summary: `Get book ${i}`, description: "A long text. ".repeat(20), responses: {} } }])),
+  components: { securitySchemes: { key: { type: "apiKey", in: "header" } } },
+};
+const PASSWORD = "Sup3rS3cretPassw0rd";
+
+const APP = {
+  "README.md": ["# Shop", "", "The shop supports payments in EUR and USD.", "", "```", "shop/", "├── src/", "│   ├── web/", "│   └── config.js", "```", "Set `SHOP_SIGNIN_MODE` to `off` for tests.", "", "The guide is at `src/handlers/orders.js`.", "", "```", "BACKUP_BUCKET=my-bucket", "upload --to $BACKUP_BUCKET", "state: BACKUP_READY", "- name: SHOP_OLD_LIMIT", "export SHOP_DEBUG_LEVEL=2", "```"],
+  "package.json": ['{ "name": "shop", "version": "2.1.0",', '  "scripts": { "start": "node src/index.js" } }'],
+  "src/index.js": ["import http from 'node:http';", "http.createServer().listen(8081); // no TLS"],
+  "src/config.js": ["export const currencies = ['EUR'];"],
+  "src/website/page.js": ["export const page = 1;"],
+  "docker-compose.yml": ["services:", "  db:", "    image: postgres:16", "    environment:", `      POSTGRES_PASSWORD: ${PASSWORD}`],
+  ".github/workflows/certs.yml": ["name: Renew certificates", "on:", "  schedule:", "    - cron: '0 0 1 * *'"],
+  "openapi.json": JSON.stringify(SPEC, null, 2),
+  ".env": `SECRET=${PASSWORD}`,
+  "keys/server.pem": "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----",
+  "test/index.test.js": ["test('x')"],
+};
+const DOCS = {
+  "guide.md": ["# Guide", "", "Connect to wss://localhost:8081 for live orders.", "", "The current release is 2.0.0."],
+  "security.md": ["# Security", "", "Locally, use ws://localhost:8081.", "", ...Array.from({ length: 900 }, (_, i) => `Rule ${i}: orders older than ${i} days are archived by the nightly job.`)],
+};
+
+let count = 0;
+/** A hub with one project: a git repository and a docs folder that isn't in git. */
+function hub({ t0 = "", html = false } = {}) {
+  const dir = path.join(work, `hub${++count}`);
+  write(path.join(dir, ".bigbang-cache", "git", "example.com", "shop@main"), APP);
+  const repo = path.join(dir, ".bigbang-cache", "git", "example.com", "shop@main");
+  const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", "-C", repo, ...a], { stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" });
+  git("init", "-q"); git("add", "-A", "-f"); git("commit", "-qm", "x");
+  write(path.join(dir, "docs"), DOCS);
+  write(path.join(dir, "projects", "shop"), {
+    "T0.yaml": ["bigbang: 1", "project: Shop", "sources:", "  project:", "    shop: https://example.com/shop.git", "  docs:", "    guide: ../../docs", `knowledgebase: { html: ${html} }`, ...[].concat(t0 || [])],
+  });
+  const p = { dir, repo, root: path.join(dir, "projects", "shop"), revision: git("rev-parse", "HEAD").trim() };
+  p.file = (f) => path.join(p.root, f);
+  p.read = (f) => fs.readFileSync(p.file(f), "utf8");
+  p.bb = (...args) => {
+    return new Promise((resolve) => {
+      execFile(process.execPath, [BB, ...args], { cwd: dir, encoding: "utf8", env: { ...process.env, BIGBANG_CACHE: "" } },
+        (e, stdout, stderr) => resolve({ code: e ? e.code : 0, out: stdout + stderr }));
+    });
+  };
+  p.record = () => {
+    const s = JSON.parse(p.read(".bigbang/state.json"));
+    s.sources = {
+      shop: { section: "project", kind: "git", from: "https://example.com/shop.git", revision: p.revision, cache: "git/example.com/shop@main", status: "read" },
+      guide: { section: "docs", kind: "local", from: "../../docs", revision: "sha256:1", status: "read" },
+    };
+    fs.writeFileSync(p.file(".bigbang/state.json"), JSON.stringify(s));
+  };
+  return p;
+}
+
+/** What a careful AI would do with a packet: one note for every part. */
+function takeNotes(p, out, extra = "") {
+  const file = out.match(/Write your notes to (\S+\.md):/)[1];
+  const notes = [...out.matchAll(/^--- ([a-z]+:\S+?)(?: lines (\d+)-(\d+))?(?: \(.*\))? ---$/gm)]
+    .map((m) => `- fact [${m[1]}#L${m[2] ?? 1}${m[3] ? `-L${m[3]}` : ""}]`);
+  write(p.dir, { [file]: [...notes, extra] });
+  p.cites = [...(p.cites ?? []), ...notes.map((n) => n.replace("- fact ", ""))];
+}
+
+/** Read everything. Returns all packets. */
+async function readAll(p, extra) {
+  const packets = [];
+  for (let i = 0; i < 40; i++) {
+    const { out } = await p.bb("next");
+    if (/^Packet \d+ of/.test(out)) { packets.push(out); takeNotes(p, out, packets.length === 1 ? extra : ""); continue; }
+    const summaries = [...out.matchAll(/Write (\S+\/notes\/[a-z]+\.md):/g)];
+    if (!summaries.length) return { packets, out };
+    for (const [, f] of summaries) write(p.dir, { [f]: "What it is, its components, and how it relates to the rest. ".repeat(5) });
+  }
+  throw new Error("reading never ended");
+}
+
+async function settleClaims(p, verdict = (id) => `${id}: fine [shop:src/index.js#L2] checked`) {
+  for (let i = 0; i < 10; i++) {
+    const { out } = await p.bb("next");
+    const ids = [...out.matchAll(/^(C\d+): /gm)].map((m) => m[1]);
+    if (!ids.length) return out;
+    fs.appendFileSync(p.file(".bigbang/notes/compare.md"), ids.map(verdict).join("\n") + "\n");
+  }
+  throw new Error("comparing never ended");
+}
+
+const page = (title, body = "") => `---\ntitle: ${title}\nsummary: About ${title}.\nsources: [shop]\nupdated: 2026-01-01\n---\n\n# ${title}\n\n${body}\n`;
+const QUESTIONS = '## Contradictions\n\n1. The guide says encrypted, the code opens it without TLS. [guide:guide.md#L3] [shop:src/index.js#L2]\n\n## Unknown\n\nNone.\n\n## Not read\n\nNone.\n';
+function writePages(p, questions = QUESTIONS) {
+  for (const f of REQUIRED_PAGES) write(p.file("knowledgebase"), { [f]: page(f.replace(".md", ""), f === "open-questions.md" ? questions : f === "development.md" ? (p.cites ?? []).join("\n") : "The shop starts here. [shop:src/index.js#L1-L2]") });
+  write(p.file("knowledgebase"), { "manifest.json": JSON.stringify({ bigbang: 1, project: { name: "Shop", slug: "shop" }, pages: REQUIRED_PAGES.map((f) => ({ path: f, title: f })), sources: [] }) });
+  write(p.root, { "skills/shop/SKILL.md": "---\nname: shop\ndescription: x\n---\n", ".bigbang/provenance.json": "{}" });
+}
+/** Write the pages, and take the notes for each one until the script has nothing left to hand out. */
+async function finishWriting(p, questions = QUESTIONS) {
+  const own = questions.split("## Unknown")[0].split("\n").filter((l) => /^\d+\./.test(l)).map((l, i) => `X${i + 1}: contradiction ${l.match(/\[[^\]]+\]/g).join(" ")} both can't be true`);
+  fs.appendFileSync(p.file(".bigbang/notes/compare.md"), own.join("\n") + "\n");
+  write(p.root, { ".bigbang/notes/page-plan.md": "none: a very small shop, everything is on the other pages\n" });
+  writePages(p, questions);
+  for (let i = 0; i < 60; i++) {
+    const { out } = await p.bb("next");
+    if (!/^Page \d+ of/.test(out)) return out;
+  }
+  throw new Error("writing never ended");
+}
+/** A run up to the point where the pages are written. */
+async function runTo(p, questions) {
+  await p.bb("start", "shop"); p.record();
+  await readAll(p);
+  await settleClaims(p);
+  await finishWriting(p, questions);
+}
+
+// ---------------------------------------------------------------------------
+
+describe("the skill's scripts", { concurrency: 4 }, () => {
+
+test("the T0 validator agrees with the shared cases", async () => {
+  const schema = T0.loadSchema();
+  const cases = JSON.parse(fs.readFileSync(path.join(REPO, "scripts", "t0_cases.json"), "utf8"));
+  for (const c of cases.valid) assert.deepEqual(T0.validate(schema, c.t0), [], c.name);
+  for (const c of cases.invalid) assert.notEqual(T0.validate(schema, c.t0).length, 0, c.name);
+});
+
+test("start checks the T0 and stops on errors", async () => {
+  const p = hub({ t0: ["safety: { live: sometimes }", "live: { logs: { via: mcp://logs, env: prod } }", "environments: { test: Test }"] });
+  const r = await p.bb("start", "shop");
+  assert.equal(r.code, 1);
+  assert.match(r.out, /safety\.live: must be one of: allow, ask, deny/);
+  assert.ok(!fs.existsSync(p.file(".bigbang")));
+  fs.writeFileSync(p.file("T0.yaml"), p.read("T0.yaml").replace("sometimes", "ask"));
+  assert.match((await p.bb("start", "shop")).out, /live\.logs\.env: "prod" isn't in environments/);
+});
+
+test("the T0 comparison finds html: false → true, and a change in the base", async () => {
+  const p = hub();
+  await runTo(p);
+  assert.equal((await p.bb("finish")).code, 0);
+  assert.match((await p.bb("start", "shop")).out, /T0 compared with the last run: unchanged\./);
+  const t0 = p.read("T0.yaml");
+  fs.writeFileSync(p.file("T0.yaml"), "# a comment\n" + t0);
+  assert.match((await p.bb("start", "shop")).out, /unchanged \(only comments or formatting differ\)/);
+  fs.writeFileSync(p.file("T0.yaml"), t0.replace("html: false", "html: true"));
+  const changed = await p.bb("start", "shop");
+  assert.match(changed.out, /1 change\.\n {2}knowledgebase\.html: false → true/);
+  assert.match(changed.out, /Nothing was changed/);
+  write(p.dir, { "projects/T0.base.yaml": "bigbang: 1\nbase: true\nsafety: { live: deny }\n" });
+  fs.writeFileSync(p.file("T0.yaml"), t0 + "extends: ../T0.base.yaml\n");
+  assert.match((await p.bb("start", "shop")).out, /safety: \(not set\) → \{"live":"deny"\}/);
+});
+
+test("next waits for the sources, then for the notes of every file", async () => {
+  const p = hub();
+  await p.bb("start", "shop");
+  assert.match((await p.bb("next")).out, /shop: not in state\.json yet/);
+  p.record();
+  const state = JSON.parse(p.read(".bigbang/state.json"));
+  state.sources.shop.revision = "0".repeat(40);
+  fs.writeFileSync(p.file(".bigbang/state.json"), JSON.stringify(state));
+  assert.match((await p.bb("next")).out, /but the folder is at/);
+  p.record();
+
+  const first = await p.bb("next");
+  assert.match(first.out, /^Packet 1 of shop/);
+  let r = await p.bb("next");
+  assert.equal(r.code, 1);
+  assert.match(r.out, /still open/);
+  const file = first.out.match(/Write your notes to (\S+\.md):/)[1];
+  write(p.dir, { [file]: "- Starts the shop [shop:README.md#L1]\n- all other files: nothing relevant" });
+  r = await p.bb("next");
+  assert.equal(r.code, 1);
+  assert.match(r.out, /Missing:[\s\S]*\[shop:docker-compose\.yml\]/);
+  assert.doesNotMatch(r.out, /\[shop:README\.md\]/);
+  takeNotes(p, first.out);
+  assert.equal((await p.bb("next")).code, 0);
+});
+
+test("everything that must be read is read; secrets and excluded files are never shown", async () => {
+  const p = hub();
+  await p.bb("start", "shop"); p.record();
+  const { packets } = await readAll(p);
+  const all = packets.join("\n");
+  for (const f of ["README.md", "package.json", "docker-compose.yml", ".github/workflows/certs.yml", "src/index.js"]) assert.ok(all.includes(`--- shop:${f}`), f);
+  assert.ok(!all.includes(PASSWORD));
+  assert.match(all, /POSTGRES_PASSWORD: \[REDACTED:secret\]/);
+  assert.doesNotMatch(all, /server\.pem ---|shop:\.env ---|index\.test\.js ---/);
+  // A big API spec is summarized; a long page is split and every part is read.
+  assert.match(all, /openapi\.json \(summary by bigbang/);
+  assert.match(all, /L\d+ GET \/books\/149 Get book 149/);
+  assert.match(all, /guide:security\.md lines 1-\d+/);
+  assert.match(all, /904\tRule 899/);
+  for (const packet of packets) assert.ok(packet.length < 28_000, String(packet.length));
+});
+
+test("--again gives the open packet in smaller pieces without losing anything", async () => {
+  const p = hub();
+  await p.bb("start", "shop"); p.record();
+  assert.match((await p.bb("next", "--source", "guide")).out, /Packet 1 of guide/);
+  const small = await p.bb("next", "--source", "guide", "--again", "--max-chars", "4000");
+  assert.match(small.out, /Packet 1 of guide/);
+  assert.ok(small.out.length < 6_000);
+  let last = small.out;
+  const seen = [];
+  for (let i = 0; i < 60 && /^Packet/.test(last); i++) {
+    seen.push(...[...last.matchAll(/^(\d+)\tRule/gm)].map((m) => +m[1]));
+    takeNotes(p, last);
+    last = (await p.bb("next", "--source", "guide", "--max-chars", "4000")).out;
+  }
+  assert.deepEqual(seen, Array.from({ length: 900 }, (_, i) => i + 5));
+});
+
+test("several workers read one source at the same time without overlap", async () => {
+  const p = hub();
+  await p.bb("start", "shop"); p.record();
+  const a = (await p.bb("next", "--source", "guide", "--worker", "a", "--max-chars", "9000")).out;
+  const b = (await p.bb("next", "--source", "guide", "--worker", "b", "--max-chars", "9000")).out;
+  const lines = (out) => new Set([...out.matchAll(/^(\d+)\tRule/gm)].map((m) => m[1]));
+  assert.ok(lines(a).size && lines(b).size);
+  assert.ok(![...lines(a)].some((l) => lines(b).has(l)));
+  assert.match(b, /Packet 2 of guide/);
+});
+
+test("compare lines up the claims and wants evidence for each verdict", async () => {
+  const p = hub();
+  await p.bb("start", "shop"); p.record();
+  const { out } = await readAll(p, "CHECK: payments work in EUR and USD [shop:README.md#L3]");
+  assert.match(out, /Port 8081 appears with an encrypted and with an unencrypted address/);
+  assert.match(out, /folder tree in README\.md shows `src\/web`/);
+  assert.match(out, /`src\/handlers\/orders\.js`, which doesn't exist/);
+  assert.match(out, /The docs name `SHOP_SIGNIN_MODE`/);
+  // A setting a guide only sets is a claim; its own shell variables and example output aren't.
+  assert.match(out, /`SHOP_OLD_LIMIT`/);
+  assert.match(out, /`SHOP_DEBUG_LEVEL`/);
+  assert.doesNotMatch(out, /BACKUP_BUCKET|BACKUP_READY/);
+  assert.match(out, /guide:guide\.md#L5\] The current release is 2\.0\.0/);
+  const id = out.match(/^(C\d+): The docs claim: payments work/m)[1];
+  write(p.root, { ".bigbang/notes/compare.md": `${id}: fine [shop:README.md#L3] says so` });
+  assert.match((await p.bb("next")).out, /cites only the document that makes the claim/);
+  await settleClaims(p, (i) => (i === id ? `${i}: contradiction [shop:README.md#L3] [shop:src/config.js#L1] only EUR` : `${i}: fine [shop:src/index.js#L2]`));
+  writePages(p);
+  // A contradiction that isn't on the open questions page is reported.
+  const r = await p.bb("check");
+  assert.equal(r.code, 1);
+  assert.match(r.out, new RegExp(`open-questions\\.md: ${id} \\(contradiction\\) isn't there`));
+});
+
+test("finish refuses unread files, unsearched unknowns and broken citations", async () => {
+  const p = hub();
+  await p.bb("start", "shop"); p.record();
+  writePages(p);
+  let r = await p.bb("finish");
+  assert.equal(r.code, 1);
+  assert.match(r.out, /nothing has been read yet/);
+  takeNotes(p, (await p.bb("next")).out);
+  r = await p.bb("finish");
+  assert.match(r.out, /must still be read/);
+  assert.equal(JSON.parse(p.read(".bigbang/state.json")).status, "in-progress");
+  assert.ok(!fs.existsSync(p.file(".bigbang/run.json")));
+
+  await readAll(p); await settleClaims(p); await finishWriting(p);
+  const unknown = (searched) => QUESTIONS.replace("## Unknown\n\nNone.", `## Unknown\n\n2. When certificates are renewed isn't stated.${searched}`);
+  writePages(p, unknown(""));
+  assert.match((await p.bb("finish")).out, /search for it first, in at least two ways/);
+  writePages(p, `${QUESTIONS}\n## To clarify\n\n1. When are certificates renewed?\n`);
+  assert.match((await p.bb("finish")).out, /has a section "To clarify"/);
+  writePages(p, unknown(' Searched: "renew certificates", "certificate expiry"'));
+  assert.match((await p.bb("finish")).out, /no search for "renew certificates", "certificate expiry" was run/);
+  const found = await p.bb("search", "renew certificates", "certificate expiry");
+  assert.match(found.out, /shop:\.github\/workflows\/certs\.yml#L1/);
+  assert.match(found.out, /Nothing holds "certificate expiry"/);
+  assert.equal((await p.bb("finish")).code, 0);
+});
+
+test("finish catches wrong citations, links and pages", async () => {
+  const p = hub();
+  await runTo(p);
+  write(p.file("knowledgebase"), {
+    "overview.md": page("Overview", "A [shop:src/nope.js#L1] B [shop:src/index.js#L99] C [other:x.js] D [T0:environments] E [x](missing.md) F [shop:keys/server.pem#L1] G [shop:src/index.js#2]"),
+    "extra.md": page("Extra"),
+  });
+  const { out, code } = await p.bb("finish");
+  assert.equal(code, 1);
+  for (const re of [/src\/nope\.js#L1\]: no such file/, /#L99\]: the file has 2 lines/, /no source is called "other"/, /the T0 has no "environments"/, /links to missing\.md/, /server\.pem#L1\]: this file is excluded/, /write lines as #L10/, /doesn't list extra\.md/]) assert.match(out, re);
+});
+
+test("the writing goes page by page, each with the notes that belong to it", async () => {
+  const p = hub();
+  await p.bb("start", "shop"); p.record();
+  await readAll(p); let out = await settleClaims(p);
+  assert.match(out, /First decide which component, API and database pages/);
+  assert.match(out, /Folders that build something: \[shop:\.\]/);
+  assert.match(out, /API specs: \[shop:openapi\.json\]/);
+  const plan = (text) => write(p.root, { ".bigbang/notes/page-plan.md": text });
+  plan("components/shop.md: [shop:src]\napis/shop-api.md: [shop:nope.json]\n");
+  assert.match((await p.bb("next")).out, /apis\/shop-api\.md: \[shop:nope\.json\] doesn't exist/);
+  // A fact that must reach a page even though the reading is long over.
+  const notes = fs.readdirSync(p.file(".bigbang/notes/shop")).map((f) => `.bigbang/notes/shop/${f}`).find((f) => p.read(f).includes("certs.yml"));
+  fs.appendFileSync(p.file(notes), "\n- Certificates are renewed yearly by a scheduled job [shop:.github/workflows/certs.yml#L4]\n");
+  plan("components/shop.md: [shop:src]\napis/shop-api.md: [shop:openapi.json]\n");
+
+  const given = {};
+  for (let i = 0; i < 60; i++) {
+    ({ out } = await p.bb("next"));
+    const name = out.match(/^Page \d+ of \d+: (\S+?\.md)/)?.[1];
+    if (!name) break;
+    given[name] = (given[name] ?? "") + out;
+    if (/More notes for this page follow/.test(out)) continue;
+    if (Object.keys(given).length === 1) {
+      const again = await p.bb("next");
+      assert.equal(again.code, 1);
+      assert.match(again.out, /components\/shop\.md doesn't exist yet/);
+      assert.match((await p.bb("next", "--again")).out, /^Page 1 of 16: components\/shop\.md/);
+    }
+    write(p.file("knowledgebase"), { [name]: page(name, name === "open-questions.md" ? QUESTIONS : "The shop. [shop:src/index.js#L1] [shop:.github/workflows]") });
+  }
+  assert.deepEqual(Object.keys(given).slice(0, 3), ["components/shop.md", "apis/shop-api.md", "architecture.md"]);
+  assert.equal(Object.keys(given).at(-1), "index.md");
+  assert.match(given["components/shop.md"], /\[shop:src\/index\.js#L1\]/);
+  assert.doesNotMatch(given["components/shop.md"], /certs\.yml/);
+  assert.match(given["operations.md"], /renewed yearly/);
+  assert.match(given["security.md"], /\*\*security\.md\*\*[\s\S]*renewed yearly/);
+  assert.match(given["index.md"], /architecture\.md \| architecture\.md \| About/);
+
+  // Citing the folder isn't citing the file: the facts that reached no page are named.
+  assert.match(out, /cited on no page/);
+  assert.match(out, /\[shop:\.github\/workflows\/certs\.yml\]\n[\s\S]*?renewed yearly/);
+  assert.match((await p.bb("check")).out, /with facts in your notes are cited on no page/);
+  write(p.file("knowledgebase"), { "operations.md": page("Operations", "Certificates are renewed yearly. [shop:.github/workflows/certs.yml#L4]") });
+  write(p.root, { ".bigbang/notes/left-out.md": "- [shop:**]: too short\n" });
+  assert.doesNotMatch((await p.bb("next")).out, /certs\.yml/);
+  write(p.root, { ".bigbang/notes/left-out.md": "- [shop:**] [guide:**]: nothing here that a reader would look for\n" });
+  assert.match((await p.bb("next")).out, /every fact has its place/);
+});
+
+test("the check refuses \"not checked\", and contradictions that weren't judged to be one", async () => {
+  const p = hub();
+  await runTo(p);
+  const second = QUESTIONS.replace("## Unknown", "2. The shop and the guide differ. [shop:src/config.js#L1] [guide:guide.md#L5]\n\n## Unknown");
+  writePages(p, second);
+  let r = await p.bb("check");
+  assert.equal(r.code, 1);
+  assert.match(r.out, /1 problem to fix/);
+  assert.match(r.out, /"The shop and the guide differ[^"]*": no verdict says this is a contradiction/);
+  fs.appendFileSync(p.file(".bigbang/notes/compare.md"), "X7: fine [shop:src/config.js#L1] [guide:guide.md#L5] two separate settings\n");
+  assert.match((await p.bb("check")).out, /you judged this "fine" in X7/);
+  fs.appendFileSync(p.file(".bigbang/notes/compare.md"), "X7: contradiction [shop:src/config.js#L1] [guide:guide.md#L5] the same setting twice\n");
+  assert.equal((await p.bb("check")).code, 0);
+  // A judged contradiction must be on the page.
+  writePages(p);
+  assert.match((await p.bb("check")).out, /open-questions\.md: X7 \(contradiction\) isn't there: .*the same setting twice/);
+
+  writePages(p, second);
+  const says = async (text, file = "operations.md") => {
+    write(p.file("knowledgebase"), { [file]: page(file, `${text} [shop:src/index.js#L1]`) });
+    return /says you didn't look/.test((await p.bb("check")).out);
+  };
+  for (const t of ["The port was not checked.", "Its schedule is not in the lines read.", "The rest wasn't verified.", "The file was read to line 90.", "The limit is not stated in the files we read."]) assert.ok(await says(t), t);
+  for (const t of ["The token's signature is not verified by the gateway.", "Emails are not confirmed before checkout.", "A user whose email has not been verified can't log in.", "Orders not read by the job stay in the queue.", "The client reads the file to the end.", "<!-- human -->\nThis was not checked.\n<!-- /human -->", "Write `was not checked` to the log."]) assert.ok(!(await says(t)), t);
+  write(p.file("knowledgebase"), { "operations.md": page("Operations") });
+  assert.ok(!(await says("The wiki was not opened: no access.", "sources.md")));
+});
+
+test("no handout is larger than what an AI's tool shows", async () => {
+  const p = hub();
+  await p.bb("start", "shop"); p.record();
+  await readAll(p); await settleClaims(p);
+  const long = (n, what) => Array.from({ length: n }, (_, i) => `- ${what} ${i} is a detail of the gateway and its login token, ${"x".repeat(120)} [shop:src/index.js#L1]`).join("\n");
+  fs.appendFileSync(p.file(".bigbang/notes/shop.md"), "\n" + long(150, "Summary"));
+  const notes = p.file(`.bigbang/notes/shop/${fs.readdirSync(p.file(".bigbang/notes/shop"))[0]}`);
+  fs.appendFileSync(notes, "\n" + long(300, "Fact") + "\n");
+  write(p.root, { ".bigbang/notes/page-plan.md": "components/shop.md: [shop:src]\n" });
+  const got = new Map();
+  for (let i = 0; i < 90; i++) {
+    const { out } = await p.bb("next");
+    assert.ok(out.length < 26_000, `${out.length} characters: ${out.slice(0, 60)}`);
+    const name = out.match(/^Page \d+ of \d+: (\S+?\.md)/)?.[1];
+    if (!name) break;
+    got.set(name, (got.get(name) ?? "") + out);
+    if (!/More notes for this page follow/.test(out)) write(p.file("knowledgebase"), { [name]: page(name, "The shop.") });
+  }
+  for (const i of [0, 149]) assert.match(got.get("architecture.md"), new RegExp(`Summary ${i} is`));
+  for (const i of [0, 150, 299]) assert.match(got.get("security.md"), new RegExp(`Fact ${i} is`));
+});
+
+test("a skip needs a reason, and the reason is on the sources page", async () => {
+  const p = hub();
+  await p.bb("start", "shop"); p.record();
+  assert.match((await p.bb("next", "--skip", "guide:security.md")).out, /needs a reason/);
+  const first = await p.bb("next", "--skip", "guide:security.md", "--reason", "An archive of old rules, no longer used");
+  assert.match(first.out, /^Skipped 1 file: security\.md/);
+  takeNotes(p, first.out);
+  const { packets } = await readAll(p);
+  assert.ok(!packets.join("").includes("guide:security.md"));
+  await settleClaims(p); await finishWriting(p);
+  const r = await p.bb("finish");
+  assert.equal(r.code, 0, r.out);
+  assert.match(p.read("knowledgebase/sources.md"), /An archive of old rules, no longer used: `guide\/security\.md`/);
+  assert.match(r.out, /1 skipped with a reason/);
+});
+
+test("a finished run has a receipt that catches changes made behind its back", async () => {
+  const p = hub({ html: true });
+  await runTo(p);
+  assert.match((await p.bb("finish")).out, /html\/index\.html: doesn't exist/);
+  assert.equal((await p.bb("check")).code, 0);
+  const html = () => { for (const f of REQUIRED_PAGES) write(p.file("knowledgebase/html"), { [f.replace(".md", ".html")]: `<script>${p.read(`knowledgebase/${f}`)}</script>` }); };
+  html();
+  const done = await p.bb("finish");
+  assert.equal(done.code, 0, done.out);
+  const state = JSON.parse(p.read(".bigbang/state.json"));
+  assert.equal(state.status, "complete");
+  assert.ok(state.sources.shop.files_read >= 6);
+  const { hash } = JSON.parse(p.read("knowledgebase/manifest.json")).pages[0];
+  assert.match(hash, /^sha256:/);
+  assert.equal(verifyProject(p.root).status, "verified");
+
+  const keep = Object.fromEntries(["knowledgebase/overview.md", ".bigbang/run.json", ".bigbang/state.json", ".bigbang/T0.last.yaml"].map((f) => [f, p.read(f)]));
+  const restore = () => write(p.root, keep);
+  // A note added by hand is fine, and named.
+  fs.appendFileSync(p.file("knowledgebase/overview.md"), "<!-- human -->\nA note.\n<!-- /human -->\n");
+  assert.deepEqual([verifyProject(p.root).status, verifyProject(p.root).edited], ["verified", ["overview.md"]]);
+  fs.appendFileSync(p.file("knowledgebase/overview.md"), "[gone](gone.md)\n");
+  assert.equal(verifyProject(p.root).status, "failed");
+  restore();
+  write(p.root, { ".bigbang/run.json": keep[".bigbang/run.json"].replace(/"read": \d+/, '"read": 999') });
+  assert.match(verifyProject(p.root).problems[0], /changed by hand/);
+  restore();
+  write(p.root, { ".bigbang/state.json": keep[".bigbang/state.json"].replace(/"finished": "[^"]+",\n {2}"t0_hash"/, '"finished": "2030-01-01T00:00:00Z",\n  "t0_hash"') });
+  assert.match(verifyProject(p.root).problems[0], /without bigbang's finish command/);
+  restore();
+  fs.rmSync(p.file(".bigbang/run.json"));
+  assert.equal(verifyProject(p.root).status, "none");
+});
+
+test("a source that failed must be named under Not read", async () => {
+  const p = hub();
+  await p.bb("start", "shop"); p.record();
+  const state = JSON.parse(p.read(".bigbang/state.json"));
+  state.sources.guide = { section: "docs", kind: "local", status: "failed", reason: "no access" };
+  write(p.root, { ".bigbang/state.json": JSON.stringify(state) });
+  await readAll(p); await settleClaims(p);
+  await finishWriting(p, QUESTIONS.replace("[guide:guide.md#L3]", "[shop:README.md#L3]"));
+  assert.match((await p.bb("finish")).out, /"Not read" is empty, but not everything was read: source guide failed \(no access\)/);
+  writePages(p, QUESTIONS.replace("[guide:guide.md#L3]", "[shop:README.md#L3]").replace("## Not read\n\nNone.", "## Not read\n\n2. The guide: no access."));
+  const r = await p.bb("finish");
+  assert.equal(r.code, 0, r.out);
+});
+
+test("a gravity run is checked on the pages it wrote, and keeps the reading record", async () => {
+  const p = hub();
+  await runTo(p);
+  assert.equal((await p.bb("finish")).code, 0);
+  const before = JSON.parse(p.read(".bigbang/run.json"));
+  const state = { ...JSON.parse(p.read(".bigbang/state.json")), status: "updating", gravity: { started: "x", pages_written: ["overview.md"], summary: "The shop starts faster." } };
+  write(p.root, { ".bigbang/state.json": JSON.stringify(state) });
+  write(p.file("knowledgebase"), { "overview.md": page("Overview", "[shop:src/index.js#L50]"), "glossary.md": page("Glossary", "[shop:src/index.js#L60]") });
+  const bad = await p.bb("finish");
+  assert.equal(bad.code, 1);
+  assert.match(bad.out, /1 problem to fix:\n {2}overview\.md/);
+  assert.match(bad.out, /not blocking:[\s\S]*glossary\.md/);
+  write(p.file("knowledgebase"), { "overview.md": page("Overview", "[shop:src/index.js#L1]"), "glossary.md": page("glossary") });
+  const r = await p.bb("finish");
+  assert.equal(r.code, 0, r.out);
+  const after = JSON.parse(p.read(".bigbang/run.json"));
+  assert.equal(after.run, "gravity");
+  assert.deepEqual(after.reading, before.reading);
+  const done = JSON.parse(p.read(".bigbang/state.json"));
+  assert.equal(done.gravity, undefined);
+  assert.deepEqual(done.history.map((h) => [h.run, h.summary]), [["bigbang", "Knowledge base created from 2 sources."], ["gravity", "The shop starts faster."]]);
+  assert.equal(verifyProject(p.root).status, "verified");
+});
+
+test("open shows a part of a file, and nothing outside the source", async () => {
+  const p = hub();
+  await p.bb("start", "shop"); p.record();
+  assert.match((await p.bb("open", "shop:src/index.js#L2-L2")).out, /^--- shop:src\/index\.js#L2-L2 of 2 ---\n2\thttp/);
+  assert.match((await p.bb("open", "shop:src")).out, /is a folder with 3 files/);
+  for (const f of ["shop:.env", "shop:keys/server.pem", "shop:../../../../docs/guide.md", "guide:../projects/shop/T0.yaml"]) {
+    const r = await p.bb("open", f);
+    assert.equal(r.code, 1, f);
+    assert.match(r.out, /has no readable file/);
+  }
+});
+
+test("links that lead out of a source aren't followed", (t) => {
+  const dir = path.join(work, "links");
+  write(dir, { "in/a.md": "a", "in/real.md": "real", "out/b.md": "secret" });
+  try { fs.symlinkSync(path.join(dir, "out", "b.md"), path.join(dir, "in", "b.md")); } catch { return t.skip("no right to create links here"); }
+  fs.symlinkSync(path.join(dir, "in", "real.md"), path.join(dir, "in", "c.md"));
+  assert.deepEqual(sortFiles({ dir: path.join(dir, "in"), kind: "local", section: "docs" }, {}).files.map((f) => f.path), ["a.md", "c.md", "real.md"]);
+});
+
+test("redaction hides values, not names, code or placeholders", async () => {
+  const hidden = ["password: hunter2!x", 'api_key = "abcd1234efgh"', "postgres://user:s3cret@db/x", "token: ghp_" + "a1".repeat(18), "AKIAABCDEFGHIJKLMNOP", "DB_PASSWORD=pa55word", 'accessToken: "abc123def"', "AUTH_TOKEN=abc123def"];
+  for (const l of hidden) assert.match(redactLines([l])[0], /\[REDACTED:/, l);
+  const kept = ["password: string", "const token = getToken()", "password: ${DB_PASSWORD}", "secretName: shop-tls", "token: process.env.TOKEN", "needs `STRIPE_KEY`", "https://example.com/a:b@c", "tokenExpiry: 3600", '"jsonwebtoken": "^9.0.2"', "secret-lib: 1.2.3", "password: changeme", '"integrity": "sha512-' + "aB1".repeat(20) + '"', "postgres://user:<password>@db/x"];
+  for (const l of kept) assert.equal(redactLines([l])[0], l);
+  assert.deepEqual(redactLines(["a", "-----BEGIN RSA PRIVATE KEY-----", "abc", "-----END RSA PRIVATE KEY-----", "b"]), ["a", "[REDACTED:private-key]", "[REDACTED:private-key]", "[REDACTED:private-key]", "b"]);
+});
+
+test("globs, file kinds and citations", async () => {
+  assert.ok(glob("**/secrets/**")("a/secrets/b/c") && glob("legacy/")("legacy/x/y") && glob("*.pem", { anyDepth: true })("a/b.pem"));
+  assert.ok(!glob("*.md")("docs/a.md") && glob("docs/{a,b}.md")("docs/b.md") && !glob("src/*")("srcs/a"));
+  const kind = (f) => classify(f, ["", "apps/web"]);
+  assert.equal(kind(".github/workflows/publish-swagger.yml"), "ci");
+  assert.deepEqual(["README.md", "apps/web/src/main.ts", "apps/web/src/a/b/c/main.ts", ".github/workflows/ci.yml", "charts/x/templates/a.yaml", "src/orders.controller.ts", "test/a.ts", "apps/web/src/pages/settings/User.vue", "config/app.ts"].map(kind),
+    ["docs", "entry", "code", "ci", "deploy", "route", "test", "code", "config"]);
+  assert.deepEqual(citationsOf("x [shop:a.md#L1-L2] `[shop:no.md]` [note: hi] [T0:project.name] [a:b](c.md)\n```\n[shop:no.md]\n```").map((c) => c.raw), ["[shop:a.md#L1-L2]", "[T0:project.name]"]);
+});
+
+});
