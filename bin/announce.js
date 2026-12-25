@@ -15,6 +15,7 @@ const os = require("os");
 const path = require("path");
 const zlib = require("zlib");
 const { execFileSync } = require("child_process");
+const { pathToFileURL } = require("url");
 
 const FORMAT = "bigbang.publication/v1";
 const LOCAL_UNIVERSE = "http://127.0.0.1:4100";
@@ -303,11 +304,58 @@ function request(method, url, { headers = {}, body = null, timeoutMs }) {
 }
 
 // ---------------------------------------------------------------------------
+// Checking a knowledge base against its receipt
+
+/**
+ * Check again, without AI, what bigbang's finish command recorded. Throws when a
+ * knowledge base doesn't match its receipt. Returns a note for the output.
+ */
+async function recheck(hub, slug, requireVerified) {
+  const file = path.join(__dirname, "..", "skills", "bigbang", "scripts", "lib", "verify.mjs");
+  const { verifyProject } = await import(pathToFileURL(file).href);
+  const { status, problems, edited } = verifyProject(path.join(hub, "projects", slug));
+  if (status === "failed") {
+    const rest = problems.length > 5 ? `\n  … and ${problems.length - 5} more` : "";
+    throw new AnnounceError(`${slug}: the knowledge base didn't pass the check:\n  ${problems.slice(0, 5).join("\n  ")}${rest}`, EXIT.local);
+  }
+  if (status === "none") {
+    if (requireVerified) throw new AnnounceError(`${slug}: not verified. It was built without bigbang's checks (no .bigbang/run.json).`, EXIT.local);
+    return "not verified: built without bigbang's checks";
+  }
+  const byHand = edited.length ? `, ${edited.length} ${edited.length === 1 ? "page" : "pages"} edited by hand since: ${edited.slice(0, 5).join(", ")}${edited.length > 5 ? " …" : ""}` : "";
+  return (status === "verified" ? "verified" : "pages verified, reading not recorded") + byHand;
+}
+
+/** Runs `verify`: the check alone, for people and CI. opts: { dir, slugs, all, requireVerified, quiet } */
+async function verify(opts) {
+  const hub = findHub(opts.dir);
+  if (!hub) return usageError(`no hub found at or above ${opts.dir} (a hub is the folder that holds projects/).`);
+  const slugs = opts.all ? listProjects(hub).filter((s) => fs.existsSync(path.join(hub, "projects", s, "knowledgebase"))) : opts.slugs;
+  if (slugs.length === 0) {
+    if (!opts.all) return usageError("name the project(s) to verify, or use --all");
+    if (!opts.quiet) console.log("bigbang-kb: no knowledge bases in this hub yet.");
+  }
+  let exitCode = EXIT.ok;
+  for (const slug of slugs) {
+    try {
+      if (!isDir(path.join(hub, "projects", slug, "knowledgebase"))) throw new AnnounceError(`${slug}: no knowledge base in projects/${slug}.`, EXIT.local);
+      const note = await recheck(hub, slug, opts.requireVerified);
+      if (!opts.quiet) console.log(`${slug}: ${note}`);
+    } catch (e) {
+      if (!(e instanceof AnnounceError)) throw e;
+      console.error(`bigbang-kb: ${e.message}`);
+      exitCode = e.exitCode;
+    }
+  }
+  return exitCode;
+}
+
+// ---------------------------------------------------------------------------
 // The command
 
 /**
  * Runs `announce`. Returns the exit code; prints one line per project.
- * opts: { dir, slugs, all, withdraw, url, quiet, version, env }
+ * opts: { dir, slugs, all, withdraw, url, requireVerified, quiet, version, env }
  */
 async function announce(opts) {
   const log = opts.quiet ? () => {} : (msg) => console.log(msg);
@@ -340,8 +388,9 @@ async function announce(opts) {
       const payload = opts.withdraw
         ? buildWithdrawal(hub, slug, opts.version)
         : buildPublication(hub, slug, opts.version);
+      const note = opts.withdraw ? null : await recheck(hub, slug, opts.requireVerified);
       const result = await send(universe, opts.env.BIGBANG_UNIVERSE_TOKEN, payload);
-      log(describe(slug, universe, result, opts.withdraw));
+      log(describe(slug, universe, result, opts.withdraw) + (note ? `; ${note}` : ""));
     } catch (e) {
       if (!(e instanceof AnnounceError)) throw e;
       console.error(`bigbang-kb: ${e.message}`);
@@ -379,6 +428,7 @@ function mb(bytes) {
 
 module.exports = {
   announce,
+  verify,
   // Exported for tests.
   buildPublication,
   buildWithdrawal,

@@ -4,6 +4,8 @@ There are two kinds:
 - **`/bigbang` and `/gravity`** run inside your AI tool. How you start a skill can differ between tools; these are written as in Claude Code.
 - **`npx bigbang-kb`** runs in a terminal, and needs [Node.js](https://nodejs.org) 18 or later.
 
+While it works, `/bigbang` runs a script of its own, `bb.mjs`, from the skill's folder. You may see it in your AI tool; you don't need to run it yourself.
+
 Run them all in your knowledge hub. `<project>` is the project's folder name in `projects/`; a path to a `T0.yaml` works too for `/bigbang` and `/gravity`.
 
 ## `/bigbang`
@@ -77,7 +79,28 @@ Publishes knowledge bases to universe. bigbang and gravity run it for you at the
 |---|---|
 | `--url <address>` | Universe's address, for this command only. |
 | `--dir <path>` | The hub folder. Default: the current one, or the nearest one above it. |
+| `--require-verified` | Refuses a knowledge base that was built without bigbang's checks. |
 | `--quiet` | Prints errors only. |
+
+Before publishing, it checks each knowledge base, as `verify` below does. It refuses one that doesn't pass.
+
+## `npx bigbang-kb verify`
+
+Checks finished knowledge bases without AI, e.g. in CI. Every bigbang and gravity run ends with a receipt, `.bigbang/run.json`: what was read, what was skipped and why, and a fingerprint of every page. `verify` compares it with the files. It exits with an error when something doesn't match.
+
+| Command | What it does |
+|---|---|
+| `npx bigbang-kb verify <project>` | Checks one or more projects. |
+| `npx bigbang-kb verify --all` | Checks every project in the hub that has a knowledge base. |
+
+| It says | Meaning |
+|---|---|
+| `verified` | The files are as the last run left them, and everything that had to be read was read or skipped with a reason. Pages edited by hand since are named. |
+| `pages verified, reading not recorded` | The pages were checked by a gravity run, but the knowledge base was first built without bigbang's checks. |
+| `not verified` | There is no receipt: an older knowledge base, or one built without Node.js. This is an error only with `--require-verified`. |
+| `didn't pass the check` | A page is missing, a link is broken, or the run was never finished. |
+
+It proves what the AI was given to read, not that it understood it. It takes `--dir`, `--quiet` and `--require-verified` too.
 
 `npx bigbang-kb --help` and `--version` do what you'd expect.
 

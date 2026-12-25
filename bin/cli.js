@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// bigbang-kb: installs the /bigbang and /gravity skills into a hub folder, and
-// publishes knowledge bases to a universe (announce).
+// bigbang-kb: installs the /bigbang and /gravity skills into a hub folder,
+// publishes knowledge bases to a universe (announce) and checks them (verify).
 // No dependencies. It never runs bigbang itself.
 "use strict";
 
@@ -8,7 +8,7 @@ const fs = require("fs");
 const path = require("path");
 const readline = require("readline");
 
-const { announce } = require("./announce");
+const { announce, verify } = require("./announce");
 const PKG = require("../package.json");
 const SKILLS_SRC = path.join(__dirname, "..", "skills");
 const SKILLS = ["bigbang", "gravity"];
@@ -37,20 +37,25 @@ Usage:
   npx bigbang-kb update [options]   replace the installed skills with this version
   npx bigbang-kb announce <project>... | --all [options]
                                     publish knowledge bases to a universe
+  npx bigbang-kb verify <project>... | --all [options]
+                                    check finished knowledge bases, without AI
   npx bigbang-kb --version
   npx bigbang-kb --help
 
 Options:
   --tool <name>   ${Object.keys(TOOLS).join(", ")}
                   (default: detected from the folder, else asked, else claude)
-  --dir <path>    the hub folder (default: the current folder; announce also
-                  looks in the folders above it)
+  --dir <path>    the hub folder (default: the current folder; announce and
+                  verify also look in the folders above it)
   --force         init: replace skills that are already installed
-  --all           announce: every project in the hub
+  --all           announce, verify: every project in the hub
   --withdraw      announce: tell the universe the project is gone
   --url <url>     announce: the universe (default: BIGBANG_UNIVERSE_URL, else
                   one running on this machine; none found means nothing is sent)
-  --quiet         announce: print errors only
+  --require-verified
+                  announce, verify: refuse knowledge bases that were built
+                  without bigbang's checks (for CI)
+  --quiet         announce, verify: print errors only
 
 /bigbang and /gravity run announce for you at the end of a run. In CI, set
 BIGBANG_UNIVERSE_URL and BIGBANG_UNIVERSE_TOKEN.
@@ -76,6 +81,7 @@ function parseArgs(argv) {
     force: false,
     all: false,
     withdraw: false,
+    requireVerified: false,
     url: null,
     quiet: false,
   };
@@ -88,6 +94,7 @@ function parseArgs(argv) {
     else if (a === "--force") opts.force = true;
     else if (a === "--all") opts.all = true;
     else if (a === "--withdraw") opts.withdraw = true;
+    else if (a === "--require-verified") opts.requireVerified = true;
     else if (a === "--quiet") opts.quiet = true;
     else if (valued[a]) {
       const v = argv[++i];
@@ -95,7 +102,7 @@ function parseArgs(argv) {
       opts[valued[a]] = v;
     } else if (eq && valued[eq[1]]) opts[valued[eq[1]]] = eq[2];
     else if (!a.startsWith("-") && !opts.cmd) opts.cmd = a;
-    else if (!a.startsWith("-") && opts.cmd === "announce") opts.args.push(a);
+    else if (!a.startsWith("-") && ["announce", "verify"].includes(opts.cmd)) opts.args.push(a);
     else fail(`unknown argument: ${a}\n\n${HELP}`);
   }
   if (opts.tool) opts.tool = opts.tool.toLowerCase();
@@ -249,10 +256,14 @@ async function main() {
         all: opts.all,
         withdraw: opts.withdraw,
         url: opts.url,
+        requireVerified: opts.requireVerified,
         quiet: opts.quiet,
         version: PKG.version,
         env: process.env,
       });
+      return;
+    case "verify":
+      process.exitCode = await verify({ dir: opts.dir, slugs: opts.args, all: opts.all, requireVerified: opts.requireVerified, quiet: opts.quiet });
       return;
     case "version": return console.log(PKG.version);
     case "help": case null: return console.log(HELP);

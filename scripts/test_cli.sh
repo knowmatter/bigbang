@@ -85,6 +85,16 @@ node -e '
   check(body.hub.id.startsWith("local:"), "hub id: " + body.hub.id);
 ' "$work/log" "$pages"
 
+# The sample has no receipt: it publishes, says so, and CI can refuse it.
+run verify sample --dir pub | grep -q "not verified" || fail "verify didn't say the sample isn't verified"
+if run verify sample --require-verified --dir pub >/dev/null 2>&1; then fail "--require-verified accepted the sample"; fi
+# A receipt that doesn't match the knowledge base stops the publication.
+cp -r "$repo/projects/sample" "$work/pub/projects/tampered"
+echo '{"finished": "2026-01-01", "seal": "x"}' > "$work/pub/projects/tampered/.bigbang/run.json"
+if out=$(BIGBANG_UNIVERSE_URL=$local_url BIGBANG_UNIVERSE_TOKEN=s3cret run announce tampered --dir pub 2>&1); then fail "a wrong receipt was published: $out"; fi
+echo "$out" | grep -q "didn't pass the check" || fail "wrong receipt: $out"
+rm -r "$work/pub/projects/tampered"
+
 # A wrong token is refused (exit 2); BIGBANG_UNIVERSE_URL wins over the local check.
 set +e
 BIGBANG_UNIVERSE_URL=$local_url BIGBANG_UNIVERSE_TOKEN=wrong run announce sample --dir pub >/dev/null 2>&1
