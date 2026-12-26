@@ -11,11 +11,11 @@ import { compareWithLast, kindOf, lastText, layout, listSources, loadT0, locateT
 import { resolveSources } from "./lib/files.mjs";
 import { DEFAULT_CHARS, FRAME, loadPlan, nextPacket, readingStatus, skipFiles, updatePlan } from "./lib/packets.mjs";
 import { formatSearch, openFile, readOpened, readSearches, search } from "./lib/search.mjs";
-import { areaLines, areaRows, countCode, loadMap, plannedIn, readMap, readStates, withKept, writeCodeBlock, writeMap } from "./lib/codemap.mjs";
+import { REST_PAGE, areaLines, codeTables, countCode, loadMap, plannedIn, readMap, readStates, withKept, writeCodeBlock, writeMap } from "./lib/codemap.mjs";
 import { BATCH, collectClaims, loadClaims, readVerdicts, verdictFile } from "./lib/claims.mjs";
-import { REQUIRED_PAGES, checkHtml, checkJudged, checkListed, checkManifest, checkPages, checkQuestions, checkWording, readPages, readQuestions, readingBlock, receiptFile, writeReadingBlock, writeReceipt } from "./lib/verify.mjs";
+import { REQUIRED_PAGES, checkHtml, checkListed, checkManifest, checkPages, checkQuestions, checkWording, readPages, readQuestions, readingBlock, receiptFile, writeReadingBlock, writeReceipt } from "./lib/verify.mjs";
 import { LEFT_BATCH, assignNotes, checkTeamQuestions, collectNotes, leftovers, nextPage, noteLines, ownerIn, pageHints, pageOrder, pagePlanFile, pageSpec, readPagePlan, splitParts, teamFile, unusedFile, writingProgress } from "./lib/writing.mjs";
-import { addEvidence, formatReview, reviewFile, reviewItems } from "./lib/review.mjs";
+import { addEvidence, formatReview, rememberShown, reviewFile, reviewItems } from "./lib/review.mjs";
 import { redactLines } from "./lib/redact.mjs";
 
 const HELP = `bigbang's script. Run it with node from the hub or the project folder.
@@ -234,13 +234,6 @@ const sayUnseen = (what, again, given) => {
 
 function sayBlocked(p, source, b, o) {
   if (b.unseen) return sayUnseen(`packet ${b.n} of ${source.id}`, nextCommand(p, o), b.code);
-  if (b.quotes) {
-    say(`${show(b.file)}: ${plural(b.quotes.length, "CHECK line")} to fix. A CHECK holds what a document says, word for word, so that it can be compared with the code:`,
-      ...b.quotes.slice(0, 12).flatMap((q) => [`  ${q.line.trim().slice(0, 200)}`, `    ${q.problem}.`]), b.quotes.length > 12 ? `  … and ${b.quotes.length - 12} more` : null,
-      'Like this: CHECK: "Orders are kept for 30 days" [shop:README.md#L8]',
-      `Then run: ${nextCommand(p, o)}`);
-    return 1;
-  }
   say(b.absent ? `Packet ${b.n} of ${source.id} is still open: write its notes to ${show(b.file)} first.`
     : `${show(b.file)} doesn't cover every file of packet ${b.n} yet. Missing:`,
     b.absent ? null : b.missing.map((u) => `  [${source.id}:${u.path}${u.whole || u.summary ? "" : `#L${u.from}-L${u.to}`}]`),
@@ -253,7 +246,6 @@ function sayBlocked(p, source, b, o) {
 function sayPacket(p, source, packet, o, plan, status) {
   const kinds = new Map(plan.sources[source.id].files.map((f) => [f.path, f]));
   const code = packet.units.some((u) => ["entry", "code", "route", "model"].includes(kinds.get(u.path)?.kind));
-  const docs = packet.units.some((u) => ["docs", "changelog"].includes(kinds.get(u.path)?.kind));
   const out = [
     `Packet ${packet.n} of ${source.id}: ${plural(packet.units.length, "file")}. ${packet.more ? `About ${packet.about} more ${packet.about === 1 ? "packet" : "packets"} in this source.` : "The last one of this source."}`,
     ...packet.units.map((u) => `  ${u.path}${u.whole || u.summary ? "" : ` (lines ${u.from}-${u.to})`}`),
@@ -266,8 +258,7 @@ function sayPacket(p, source, packet, o, plan, status) {
     `Write your notes to ${show(packet.file)}:`,
     `- For every file above, the facts a page would need, each with its line: "- Starts on port 8080 [${source.id}:src/main.ts#L12]". A file without any: "- [${source.id}:<path>]: nothing relevant".`,
     code ? "- For code: what it does and decides, in the order it happens: rules, limits, states, what happens on an error, what it calls or sends. Not how each line works." : null,
-    docs ? '- CHECK: "<the document\'s own words>" [place], for each claim in a document that code or config can confirm or refute: supported versions and features, defaults, ports, encryption, limits, who may do what, how something works. What you read in code or config is a fact, not a claim.' : null,
-    '- "CONFLICT: <what disagrees> [place] [place]" when two places can\'t both be true. You will be asked to settle each one, so don\'t mark places that agree or two things that are simply different.',
+    '- "CONFLICT: <what disagrees> [place] [place]" when two places can\'t both be true, such as a document and the code. You will be asked to settle each one, so don\'t mark places that agree or two things that are simply different.',
     `If your tool cut this output, run: ${nextCommand(p, o)} --again --max-chars 8000`);
   const others = Object.entries(status).filter(([id, s]) => id !== source.id && s.left);
   if (packet.n === 1 && !o.source && others.length) out.push(`Working with subagents? Other sources can be read at the same time: ${others.map(([id]) => `next --source ${id}`).join(", ")}.`);
@@ -283,7 +274,7 @@ function sayClaims(p, claims, open) {
       ...item.places.map((pl) => `  [${pl.at}]${pl.text ? ` ${pl.text}` : ""}`),
     ]), "",
     `Look each one up with ${p.command('search "<words>"')} and ${p.command("open <id>:<path>#L10-L80")}. The code and config decide; a comment or another document doesn't. What a setting does is in the code that reads it: search its name there. Taking a setting away can also switch something on.`,
-    "For a quote from a document, check every part of it: what, where, when and how. Half true is a contradiction. The document isn't proof of itself.",
+    "Half true is a contradiction too: check what, where, when and how.",
     "- contradiction: both can't be true. Also when you can tell which side is right, or can explain the difference: the wrong side still needs a fix.",
     "- fine: both can be true, or nothing in the sources speaks against it. Also questions about the outside world, such as whether a version is the newest.",
     "- unsure: two sides disagree, you looked in the code, and it doesn't tell which is right. Someone in the team could.",
@@ -299,12 +290,16 @@ function sayClaims(p, claims, open) {
 function known(p, page, pages, mapped) {
   const table = () => [...pages].filter(([f]) => f !== page).map(([f, { text }]) => { const g = (k) => text.match(new RegExp(`^${k}:\\s*(.*)$`, "m"))?.[1] ?? ""; return `  ${f} | ${g("title")} | ${g("summary")}`; });
   const summaries = () => Object.keys(p.state.sources).map((id) => path.join(p.dirs.notes, `${id}.md`)).filter(isFile).flatMap((f) => [`--- ${path.basename(f)}`, ...fs.readFileSync(f, "utf8").trim().split(/\r?\n/).filter((l) => l.trim())]);
+  const tableOf = (name) => mapped().tables.find((x) => x.page === name)?.rows ?? [];
   if (page.startsWith("components/")) {
-    const { map, states, owner } = mapped();
-    const rows = areaRows({ map, states, belongs: (f) => owner(f) === page });
+    const rows = tableOf(page);
     return rows.length ? ["The code of this component, most logic first (folder | files | read | main names). The script puts this table on the page, so don't copy it. Open what the page needs to explain:", ...areaLines(rows)] : [];
   }
-  if (page === "architecture.md" || page === "overview.md") return ["Your summaries of the sources:", ...summaries()];
+  if (page === "architecture.md" || page === "overview.md") {
+    const rows = page === REST_PAGE ? tableOf(page) : [];
+    return ["Your summaries of the sources:", ...summaries(),
+      ...(rows.length ? ["Code that belongs to no component page, most logic first (folder | files | read | main names). The script puts this table on the page, so don't copy it. Say what these parts are for and which components use them, and open what you need for that:", ...areaLines(rows)] : [])];
+  }
   if (page === "index.md" || page === "glossary.md") return ["The pages, with title and summary:", ...table()];
   if (page === "sources.md") return ["The sources, from state.json:", ...redactLines(Object.entries(p.state.sources).map(([id, s]) => `  ${id} | ${s.section} | ${s.from ?? ""} | ${s.revision ?? ""} | ${s.status}${s.reason ? `: ${s.reason}` : ""}`)), "check adds the \"What was read\" section."];
   return [];
@@ -359,7 +354,7 @@ function sayWriting(p, { ready, plan, claims, verdicts, max, again, code }) {
         "- Every fact keeps its citation. Cite the file, not its folder. Leave out what a reader of this page wouldn't look for.",
         "- The notes are short: use search and open for the details this page needs.",
         "- Never write that something wasn't checked. Check it. If no source answers it, search in at least two ways, and keep it for open-questions.md.",
-        n.page === "open-questions.md" ? `- Only list contradictions you judged to be one. For one you found while writing, first add a line to ${show(verdictFile(dirs))}: X1: contradiction [place] [place] <why both can't be true>` : null,
+        n.page === "open-questions.md" ? "- A contradiction you found while writing belongs here too, with both places. Two parts with their own settings, or an old and a new way that both still work, are none." : null,
         n.page === "open-questions.md" ? `- Go through the questions a team asks, above. Search for each answer first: if you find it, add it to the page it belongs to. Then write ${show(teamFile(dirs))}, one line per question.` : null,
         `Then run: ${p.command("next")} --code ${n.code}`]);
     return 0;
@@ -391,8 +386,10 @@ const REVIEW_BATCH = 16;
 /** What the pages say, next to the sources once more. */
 function sayReview(p, { review, ready, max }) {
   const items = review.open.slice(0, REVIEW_BATCH);
-  addEvidence({ items, sources: ready, t0: p.t0 });
-  const blocks = splitParts(formatReview({ items, sources: ready, t0: p.t0 }), Math.max(3000, max - FRAME))[0];
+  const room = Math.max(3000, max - FRAME);
+  addEvidence({ items, sources: ready, t0: p.t0, map: items.some((i) => i.type === "unknown") ? loadMap({ sources: ready, t0: p.t0, dirs: p.dirs }) : null });
+  const blocks = splitParts(formatReview({ items, sources: ready, t0: p.t0, max: room }), room)[0];
+  rememberShown(p.dirs, items.slice(0, blocks.length));
   const kinds = new Set(items.slice(0, blocks.length).map((i) => i.type));
   const has = (...k) => k.some((x) => kinds.has(x));
   say(`Second look: ${plural(review.open.length, "statement")} left. The next ${blocks.length}, each with the lines it cites and what the code has about the same names. Read every line: the answer is often a few lines below the cited one.`, "",
@@ -400,9 +397,10 @@ function sayReview(p, { review, ready, max }) {
     "For each one, compare the words with the lines. Then do one of these:",
     `- It is right as it stands: add a line to ${show(reviewFile(p.dirs))}: ${items[0].id}: stands <what the lines show>${has("contradiction", "unknown") ? " [place]" : ""}`,
     "- It is wrong or half right: correct it on its page, and on every other page that says the same. A changed statement comes back once, with its new words.",
-    has("unknown") ? "- An unknown that the lines answer: put the answer on the page it belongs to, with its citation, and take the item off open-questions.md. If a question of the team was open with it, change that line too. When a name is only where it is cited, it isn't used: that is an answer." : null,
+    has("unknown") ? "- An unknown that these parts answer, all or half of it: put the answer on the page it belongs to, with its citation, and take the item off open-questions.md. If a question of the team was open with it, change that line too. When a name is only where it is cited, it isn't used: that is an answer." : null,
+    has("unknown") ? "- An unknown that they don't answer: say in its line what the closest part does show, and what is still missing." : null,
     has("contradiction") ? `- A contradiction where both places can be true: take it off open-questions.md, and change its line in ${show(verdictFile(p.dirs))} to fine.` : null,
-    has("document") ? `- Only a document says so, and the code confirms it: add the place in the code to the statement. The code says otherwise: correct the statement, add X1: contradiction [place] [place] <why> to ${show(verdictFile(p.dirs))}, with the next free number, and an item to open-questions.md.` : null,
+    has("document") ? `- Only a document says so, and the code confirms it: add the place in the code to the statement. The code says otherwise: correct the statement, and add the contradiction to open-questions.md, with both places.` : null,
     has("misplaced") ? "- The cited lines don't have the names: cite the lines that do." : null,
     `Look further with ${p.command('search "<words>"')} and ${p.command("open <id>:<path>#L10-L80")} when these lines aren't enough. Don't write "stands" for what you didn't compare.`,
     `Then run: ${p.command("next")}`);
@@ -418,7 +416,8 @@ function codeOf(p, { ready, plan, planned, pages, old = null, fresh = false }) {
   const full = plan ? Object.keys(plan.sources).flatMap((id) => readingStatus(plan, p.dirs, id).read.map((f) => `${id}:${f}`)) : [];
   const was = (state) => (old?.files ?? []).filter((f) => f.read === state).map((f) => f.file);
   const states = readStates({ map, full: new Set([...full, ...was("full")]), opened: [...readOpened(p.dirs).map((x) => x.file), ...was("part")], pages });
-  return { map, states, owner: ownerIn(planned) };
+  const owner = ownerIn(planned);
+  return { map, states, owner, tables: codeTables({ map, states, owner, planned }) };
 }
 
 const readingOf = (plan, dirs) =>
@@ -448,7 +447,6 @@ function runChecks(p, { final }) {
   let code = null;
   let planned = null;
   let judged = null;
-  const seenFiles = new Set(readOpened(dirs).map((x) => x.file));
   if (!updating) {
     const plan = loadPlan(dirs);
     if (!plan) errors.push(`nothing has been read yet. Run: ${p.command("next")}`);
@@ -457,7 +455,6 @@ function runChecks(p, { final }) {
       reading = readingOf(plan, dirs);
       for (const id of Object.keys(plan.sources)) {
         const r = readingStatus(plan, dirs, id);
-        r.read.forEach((f) => seenFiles.add(`${id}:${f}`));
         if (r.pending.length) errors.push(`${plural(r.pending.length, "file")} of ${id} must still be read, e.g. ${r.pending.slice(0, 3).join(", ")}. Run: ${p.command("next")}`);
         else if (!hasSummary(dirs, id)) errors.push(`${show(path.join(dirs.notes, `${id}.md`))} is missing. Run: ${p.command("next")}`);
         if (r.must > 10 && r.nothing > r.must / 2) warnings.push(`the notes say "nothing relevant" for ${r.nothing} of the ${r.must} files of ${id}. Say so in your report`);
@@ -469,7 +466,7 @@ function runChecks(p, { final }) {
         const { verdicts, open } = readVerdicts(dirs, claims);
         if (open.length) errors.push(`${plural(open.length, "claim")} without a complete verdict: ${open.slice(0, 8).map((x) => x.item.id).join(", ")}. Run: ${p.command("next")}`);
         const count = (v) => [...verdicts.values()].filter((x) => x.verdict === v).length;
-        compared = { items: claims.items.length, contradictions: count("contradiction"), unsure: count("unsure"), dropped: claims.dropped };
+        compared = { items: claims.items.length, contradictions: count("contradiction"), unsure: count("unsure") };
         judged = { claims, verdicts };
         // Every page was written with its notes in view, and no fact was dropped silently.
         const wanted = readPagePlan({ dirs, sources: ready, t0 });
@@ -484,7 +481,7 @@ function runChecks(p, { final }) {
           for (const x of planned) if (!now.has(x.page)) errors.push(`${x.page} is in the page plan, but isn't written`);
           const l = leftovers({ dirs, notes: collectNotes({ dirs, plan, claims, verdicts }), pages: now });
           facts = { files: l.files, leftOut: l.leftOut };
-          review = reviewItems({ pages: now, sources: ready, t0, dirs });
+          review = reviewItems({ pages: now, sources: ready, t0, dirs, opened: new Set(readOpened(dirs).map((x) => x.file)) });
           reviewed = review.looked;
           if (l.left.length) errors.push(`${plural(l.left.length, "file")} with facts in your notes ${l.left.length === 1 ? "is" : "are"} cited on no page, e.g. ${l.left.slice(0, 3).map((e) => e.file).join(", ")}. Run: ${p.command("next")}`);
         }
@@ -501,7 +498,7 @@ function runChecks(p, { final }) {
   if (planned && ready.length) {
     const now = readPages(dirs.kb);
     code = codeOf(p, { ready, plan: updating ? null : loadPlan(dirs), planned, pages: now, old, fresh: updating || final });
-    for (const { page } of planned) if (page.startsWith("components/") && now.has(page) && mine(page)) writeCodeBlock(now.get(page).file, areaRows({ ...code, belongs: (f) => code.owner(f) === page }));
+    for (const { page, rows } of code.tables) if (now.has(page) && mine(page)) writeCodeBlock(now.get(page).file, rows, page === REST_PAGE);
   }
   // A knowledge base from before the map: nobody wrote down which files were read in full.
   const counted = code && (!updating || old) ? countCode(code) : previous?.code ?? null;
@@ -517,9 +514,9 @@ function runChecks(p, { final }) {
       ...Object.entries(state.sources ?? {}).filter(([, s]) => s.status === "failed").map(([id, s]) => `source ${id} failed (${s.reason})`),
       ...Object.entries(reading ?? {}).filter(([, r]) => r.not_read.length).map(([id, r]) => `${plural(r.not_read.length, "file")} of ${id} over the reading limit`),
     ];
-    const found = checkQuestions({ text: pages.get("open-questions.md").text, searches, seenFiles, notRead });
+    const found = checkQuestions({ text: pages.get("open-questions.md").text, searches, notRead });
     // Knowledge bases from before this check have questions without searches.
-    if (judged) { const all = { text: pages.get("open-questions.md").text, ...judged }; found.push(...checkListed(all), ...checkJudged(all));
+    if (judged) { const all = { text: pages.get("open-questions.md").text, ...judged }; found.push(...checkListed(all));
       const q = readQuestions(all.text);
       errors.push(...checkTeamQuestions({ dirs, pages, items: [...(q.Contradictions ?? []), ...(q.Unknown ?? [])] }).map((x) => `${show(teamFile(dirs))}: ${x}`));
     }

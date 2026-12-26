@@ -45,7 +45,14 @@ Text between `<!-- human -->` and `<!-- /human -->` on a page was written by the
 
 ### The sources behind it
 
-`../../T0.yaml` lists where every source lives (under `sources`; a whole project or org may be one entry). `../../.bigbang/state.json` lists every source, including each repo of a collection, with the revision the KB was built from. When the KB isn't detailed enough, follow a citation to the source itself if it is available on this machine or through your tools.
+`../../T0.yaml` lists where every source lives (under `sources`; a whole project or org may be one entry). `../../.bigbang/state.json` lists every source, including each repo of a collection, with the revision the KB was built from. When the KB isn't detailed enough, follow a citation to the source itself.
+
+**Where the source files are on this machine:**
+- A local source is read in place: its `from`, relative to `T0.yaml`.
+- Everything else is in bigbang's cache: the folder in `BIGBANG_CACHE` if that is set, else `../../../../.bigbang-cache/` in a hub, else `../../.bigbang/cache/`. `cache` in `state.json` is each source's folder in there, e.g. `git/github.com/example-bookshop/storefront@main`.
+- The cache isn't committed, so on another machine it can be missing. A git source can then be cloned into its folder there: `git clone --depth 1 <from> <folder>`. If that isn't possible, say so.
+
+Searching the whole disk for a source is slow and doesn't find it: the folder's name ends in `@<branch>`.
 
 ### Environments
 

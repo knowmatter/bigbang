@@ -160,7 +160,7 @@ For each source, find and note what exists. **Which files you read isn't your ch
 
 **Docs inside the source count as docs.** When a README or anything under `docs/` disagrees with the code or config next to it, note both with citations on a line that starts with `CONFLICT:`. It goes to `open-questions.md`, and the code wins.
 
-**Claims that can be checked get a `CHECK:` line.** Documents say what a system supports, how it is protected, what a default is. When code or config can confirm or refute it, write `CHECK: "<the document's own words>" [<id>:<path>#L<line>]`, and look at the code before you repeat the claim on a page. A comment, or a second document that says the same, doesn't confirm it.
+**A document isn't proof.** Note what it says like any other fact, with its place. What reaches a page with only a document or a comment behind it is put next to the code in the second look.
 
 | Look for | Typical paths | Capture |
 |---|---|---|
@@ -219,7 +219,6 @@ Config repos (gateway, access policy, database, deployment) get **no component p
 - Listens on port 8080 [<id>:src/main.ts#L12]
 - Reads ORDERS_URL, default http://localhost:9000 [<id>:src/config.ts#L8]
 - [<id>:docs/style.md]: nothing relevant
-CHECK: "Supports PostgreSQL 13 and later" [<id>:README.md#L40]
 CONFLICT: the guide says books can be returned for 30 days, the code allows 14 [<id>:docs/returns.md#L3] [<id>:src/returns.ts#L40]
 ```
 

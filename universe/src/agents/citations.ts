@@ -8,6 +8,7 @@
 // A citation is verified only if the agent retrieved what it cites in this
 // conversation. A real page that was never read is NOT verified.
 import { slugify } from "../knowledge/markdown.js";
+import { CITED_PATH } from "../shared/citation.js";
 import type { EvidenceRecord } from "./evidence.js";
 
 export interface KbCitation {
@@ -44,7 +45,7 @@ export interface SnapshotFacts {
   sources: ReadonlyMap<string, string | null>;
 }
 
-const CITATION = /\[(?:kb:([^\]\s#]+)(?:#([^\]]+))?|(src:)?([a-z0-9][a-z0-9._-]*):([^\]\s#]+)(?:#L(\d+)(?:-L?(\d+))?)?)\]/gi;
+const CITATION = new RegExp(`\\[(?:kb:(${CITED_PATH})(?:#([^\\]]+))?|(src:)?([a-z0-9][a-z0-9._-]*):(${CITED_PATH})(?:#L(\\d+)(?:-L?(\\d+))?)?)\\]`, "gi");
 
 /**
  * Finds the citations in an answer, outside code. The KB's own form counts

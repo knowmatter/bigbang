@@ -1,14 +1,14 @@
-// Claims to compare: places where the documentation may disagree with the code,
-// the config or itself. Code lines them up, the AI judges each one.
+// Possible contradictions: the conflicts the AI noted while reading, and what code can
+// find in the documents: ports, dead links, folders and names that don't exist. The AI
+// judges each one.
 import fs from "node:fs";
 import path from "node:path";
-import { isFile, readJson, writeJson } from "./util.mjs";
+import { CITATION, isFile, readJson, withoutBrackets, writeJson } from "./util.mjs";
 import { classify, listFiles, splitLines } from "./files.mjs";
 import { eachFile } from "./search.mjs";
-import { NO_CLAIM, renderFile, runDir } from "./packets.mjs";
+import { renderFile, runDir } from "./packets.mjs";
 import { redactLines } from "./redact.mjs";
 
-const MAX_FOUND = 40;    // items found by code; what the AI notes has no limit
 export const BATCH = 15;
 
 const claimsFile = (dirs) => path.join(runDir(dirs), "claims.json");
@@ -252,43 +252,13 @@ function trees(files, index) {
 }
 
 // ---------------------------------------------------------------------------
-// The project's own version
-
-function versions(files, sources) {
-  const own = new Map();
-  const project = new Set(sources.filter((s) => s.section === "project").map((s) => s.id));
-  for (const f of files) {
-    if (!project.has(f.id) || !["build", "deploy", "changelog"].includes(f.kind)) continue;
-    const take = (v, i) => { if (v && !/^0\.0\.0/.test(v)) own.set(`${f.id}:${f.file}#L${i + 1}`, v); };
-    if (/(^|\/)(package\.json|composer\.json)$/.test(f.file)) {
-      let v;
-      try { v = JSON.parse(f.lines.join("\n")).version; } catch { /* not valid JSON: no version */ }
-      if (typeof v === "string") take(v, Math.max(0, f.lines.findIndex((l) => l.includes('"version"') && l.includes(v))));
-    }
-    else if (/(^|\/)(Chart\.yaml|pyproject\.toml|Cargo\.toml)$/.test(f.file)) { const i = f.lines.findIndex((l) => /^(appVersion|version)\s*[:=]/.test(l)); if (i >= 0) take(f.lines[i].match(/[:=]\s*["']?v?([\w.+-]+)/)?.[1], i); }
-    else if (f.kind === "changelog") { const i = f.lines.findIndex((l) => /^#+\s.*\d+\.\d+/.test(l)); if (i >= 0) take(f.lines[i].match(/(\d+\.\d+(?:\.\d+)?)/)?.[1], i); }
-  }
-  if (!own.size) return [];
-  const values = new Set([...own.values()].map((v) => v.replace(/^v/, "")));
-  const lines = [];
-  for (const f of files) {
-    if (f.kind !== "docs") continue;
-    f.lines.forEach((l, i) => {
-      if (!/\b(current(ly)?|latest|newest|released?|stable|now (at|on)|as of)\b/i.test(l)) return;
-      const said = [...l.matchAll(/\bv?(\d+\.\d+(?:\.\d+)?)\b/g)].map((m) => m[1]);
-      if (said.length && !said.some((v) => values.has(v) || [...values].some((o) => o.startsWith(v + ".")))) lines.push(place(f, i));
-    });
-  }
-  if (!lines.length) return [];
-  const ownText = [...own].slice(0, 8).map(([at, v]) => `${v} [${at}]`).join(", ");
-  return [{ type: "version", question: `These lines name a current or released version that isn't one of the project's own: ${ownText}. Is any of them out of date? Ignore versions of other products.`, places: lines.slice(0, 8) }];
-}
-
-// ---------------------------------------------------------------------------
 // What the AI noted while reading
 
-/** The words of a noted claim, without its places: they may be corrected later. */
-export const claimKey = (text) => text.replace(/\[[^\]]*(\]|$)/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+/** "CONFLICT: none" says that there is none. */
+const NO_CLAIM = /^(none|nothing|no conflicts?|n\/a)\b/i;
+
+/** The words of a noted conflict, without its places: they may be corrected later. */
+export const claimKey = (text) => withoutBrackets(text).replace(/\[[^\]]*$/, " ").replace(/\s+/g, " ").trim().slice(0, 300);
 
 /** The lines a note cites, so that a claim is judged by what is really there. Never from an excluded file. */
 function citedText(sources, t0, redact) {
@@ -316,18 +286,15 @@ function noted(dirs, sources) {
     if (!fs.existsSync(dir)) continue;
     for (const f of fs.readdirSync(dir).filter((n) => /^\d+\.md$/.test(n)).sort((a, b) => number(a) - number(b))) {
       for (const l of splitLines(fs.readFileSync(path.join(dir, f), "utf8"))) {
-        const m = l.match(/^\W*(CHECK|CONFLICT)(?!\w)[^\w"“]*(.+)$/);
-        if (!m || NO_CLAIM.test(m[2])) continue;
-        const refs = [...m[2].matchAll(/([a-z0-9][a-z0-9_-]*:[^\]\s,]+#L\d+(?:-L?\d+)?)/g)].map((r) => r[1]);
-        const text = claimKey(m[2]);
-        items.push({ type: m[1].toLowerCase(), source: s.id, key: text, question: m[1] === "CHECK" ? `The document says: ${text} Is that exactly what the code or config does?` : `Noted while reading: ${text} Which side does the code confirm?`, places: refs.map((at) => ({ at, text: "" })) });
+        const m = l.match(/^\W*CONFLICT(?!\w)[^\w"“]*(.+)$/);
+        if (!m || NO_CLAIM.test(m[1])) continue;
+        const refs = [...m[1].matchAll(/([a-z0-9][a-z0-9_-]*:[^\s,#]+#L\d+(?:-L?\d+)?)/g)].map((r) => r[1]);
+        const text = claimKey(m[1]);
+        items.push({ type: "conflict", key: text, question: `Noted while reading: ${text} Which side does the code confirm?`, places: refs.map((at) => ({ at, text: "" })) });
       }
     }
   }
-  // Conflicts first, then claims from all sources in turn.
-  const turn = {};
-  return items.map((it) => ({ ...it, order: it.type === "conflict" ? -1 : (turn[it.source] = (turn[it.source] ?? 0) + 1) }))
-    .sort((a, b) => a.order - b.order);
+  return items;
 }
 
 /**
@@ -348,17 +315,17 @@ export function collectClaims({ sources, t0, dirs }) {
     }
     // Paths are checked against every file, also those that are never read.
     const index = pathIndex(sources.flatMap((s) => listFiles(s, t0).all.map((file) => ({ id: s.id, file }))));
-    found = [...ports(files), ...links(files, index), ...trees(files, index), ...versions(files, sources), ...names(files, index), ...paths(files, index)];
+    found = [...ports(files), ...links(files, index), ...trees(files, index), ...names(files, index), ...paths(files, index)];
   }
   const redact = t0.safety?.redact_secrets !== false;
   const textAt = citedText(sources, t0, redact);
   for (const i of fresh) for (const p of i.places) p.text = textAt(p.at);
   const before = saved?.items ?? [];
-  const items = [...found.slice(0, MAX_FOUND), ...fresh].map(({ type, key, question, places }, i) => ({
+  const items = [...found, ...fresh].map(({ type, key, question, places }, i) => ({
     id: `C${before.length + i + 1}`, type, key, question,
     places: places.map((p) => ({ at: p.at, text: redact ? redactLines([p.text])[0] : p.text })),
   }));
-  const claims = { items: [...before, ...items], dropped: saved?.dropped ?? Math.max(0, found.length - MAX_FOUND) };
+  const claims = { items: [...before, ...items] };
   writeJson(claimsFile(dirs), claims);
   return claims;
 }
@@ -367,15 +334,14 @@ export const loadClaims = (dirs) => readJson(claimsFile(dirs), null);
 
 /**
  * The AI's verdicts: lines such as "C3: contradiction [a:x#L1] [b:y#L2] reason".
- * X1, X2, … are contradictions the AI found on its own, judged the same way.
  * Returns {verdicts: Map(id → {verdict, text, refs}), open: [{item, problem}]}.
  */
 export function readVerdicts(dirs, claims) {
   const text = isFile(verdictFile(dirs)) ? fs.readFileSync(verdictFile(dirs), "utf8") : "";
   const verdicts = new Map();
   for (const l of splitLines(text)) {
-    const m = l.match(/^\W*([CX]\d+)\W+(contradiction|fine|unsure)\b[\s:.,–—-]*(.*)$/i);
-    if (m) verdicts.set(m[1].toUpperCase(), { verdict: m[2].toLowerCase(), text: m[3], refs: [...m[3].matchAll(/\[([a-z0-9][a-z0-9_-]*:[^\]]+)\]/g)].map((r) => r[1]) });
+    const m = l.match(/^\W*(C\d+)\W+(contradiction|fine|unsure)\b[\s:.,–—-]*(.*)$/i);
+    if (m) verdicts.set(m[1].toUpperCase(), { verdict: m[2].toLowerCase(), text: m[3], refs: [...m[3].matchAll(new RegExp(CITATION, "g"))].map((r) => `${r[1]}:${r[2]}`) });
   }
   const open = [];
   for (const item of claims.items) {
@@ -384,7 +350,6 @@ export function readVerdicts(dirs, claims) {
     const fileOf = (r) => r.replace(/#.*$/, "");
     const own = new Set(item.places.map((p) => fileOf(p.at)));
     if (v.verdict !== "unsure" && !v.refs.length) open.push({ item, problem: "needs the place that settles it, as [<source>:<path>#L<line>]" });
-    else if (item.type === "check" && v.verdict === "fine" && v.refs.every((r) => own.has(fileOf(r)))) open.push({ item, problem: "cites only the document that makes the claim. Search the code or config and cite what confirms it" });
     else if (item.type === "link" && v.verdict === "fine" && v.refs.every((r) => own.has(fileOf(r)))) open.push({ item, problem: "cites only the document with the dead link. Cite what is there instead; if nothing is, it is a contradiction" });
     else if (v.verdict === "unsure" && v.text.trim().length < 10) open.push({ item, problem: "say why it can't be settled" });
   }

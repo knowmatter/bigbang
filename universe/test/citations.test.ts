@@ -30,6 +30,15 @@ describe("parseCitations", () => {
     ]);
   });
 
+  it("reads paths that hold brackets, as in Next.js", () => {
+    const text = "See [src:shop:app/[...slug]/page.tsx#L3-L9], [shop:app/[[...all]]/page.tsx#L1] and [kb:apis/[id].md#calls]. [shop:app/[id]/x.ts]";
+    expect(parseCitations(text, SOURCES).map((c) => ("sourceId" in c ? [c.path, c.lineStart] : [c.path, c.section]))).toEqual([
+      ["app/[...slug]/page.tsx", 3], ["app/[[...all]]/page.tsx", 1], ["apis/[id].md", "calls"], ["app/[id]/x.ts", null],
+    ]);
+    const ev = new EvidenceRecord(sourceCitationsInPage("[shop:app/[...slug]/page.tsx#L3-L9]", facts.sources));
+    expect(verify("[shop:app/[...slug]/page.tsx#L3-L9]", ev)[0]!.verified).toBe(true);
+  });
+
   it("records where each citation is", () => {
     const text = "See [kb:security.md].";
     const [c] = parseCitations(text, SOURCES);

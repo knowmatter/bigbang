@@ -130,16 +130,15 @@ Run `<bb> next`, do what it asks, and run it again, until it asks for the page p
 **Reading.** The script chooses the files that must be read (`references/sources.md`, "Depth") and prints them in packets, with line numbers and secrets removed. That includes the most important code. The rest of the code goes on a map, so that it can be found and opened later.
 
 - **Write the notes for each packet** to the file it names, before you ask for the next one. For every file: the facts the pages will need, each with its line, or "nothing relevant". `references/sources.md`, "Survey checklist", says what to look for in each kind of file.
-- **Mark claims with `CHECK:`** when a document says something code or config can confirm: a supported version or feature, a default, a port, encryption, a limit, who may do what, how something works. **Quote the document's own words,** in quotation marks. Your own version would only be compared with itself. What you read in code or config itself is a fact, not a claim.
-- **Mark `CONFLICT:`** when two places can't both be true, including a README that disagrees with the code next to it. Don't mark places that agree.
-- You will be asked to settle every one of them, and the run can't finish before that.
+- **Mark `CONFLICT:`** when two places can't both be true, including a document that disagrees with the code. Don't mark places that agree.
+- You will be asked to settle every conflict, and the run can't finish before that.
 - **When a source is finished,** write its summary to `<root>/.bigbang/notes/<id>.md`: what it is, its components and entry points, and what it **seems to be and how it relates to the rest**, with the evidence ("Inferring roles and relations" in `references/sources.md`). A source can hold several components (a monorepo): name each one, because every component gets its own page.
 - **Leave a file out only for a good reason:** `<bb> next --skip <id>:<path or glob> --reason "<why>"`. The reason is published on the sources page. "To save time" isn't one.
 - Notes on `shared` sources cover only what this project uses: which repos use it at which version, the version read, the parts of the API it calls, the settings it configures.
 
 If your tool can run subagents, let them read at the same time, one per source: `<bb> next --source <id>`. For a large source, use several, each with its own `--worker <name>`. Give each one this step's instructions. This also keeps your own context small, because **later steps work from the notes**.
 
-**Comparing.** When everything is read, `next` lists claims from the documentation next to the places that may contradict them. Look each one up in the code or config with `<bb> search` and `<bb> open`, and write a verdict: `contradiction`, `fine` or `unsure`, with the place that settles it. A document isn't proof of itself, and half true is a contradiction. What a setting does is in the code that reads it, so look there. A contradiction means both places can't be true. Two programs with their own settings, or an old and a new way that both still work, are `fine`.
+**Comparing.** When everything is read, `next` lists the conflicts you noted, and what the script found itself: dead links, folders and names that don't exist, ports that differ. Look each one up in the code or config with `<bb> search` and `<bb> open`, and write a verdict: `contradiction`, `fine` or `unsure`, with the place that settles it. A document isn't proof of itself, and half true is a contradiction. What a setting does is in the code that reads it, so look there. A contradiction means both places can't be true. Two programs with their own settings, or an old and a new way that both still work, are `fine`.
 
 **Two more commands, here and in step 5:**
 - `<bb> search "<words>"` searches every file of every source, also those that weren't read.
@@ -154,7 +153,7 @@ Keep running `<bb> next`. It leads the writing too:
 1. **The page plan.** Write `<root>/.bigbang/notes/page-plan.md`: which component, API and database pages this project needs, and the folders or files each one is about. Found another component later? Add it to the plan.
 2. **One page at a time.** For each page, `next` prints what it must contain and your own notes for it. By now you no longer have most of what you read in view, so **write from these notes, not from memory**, and look up details with `<bb> search` and `<bb> open`. Write the page, then run `next` again.
 3. **What reached no page.** At the end, `next` lists the files whose facts are cited nowhere. Add what a reader would look for. For the rest, say why in `<root>/.bigbang/notes/left-out.md`.
-4. **The second look.** When `<bb> check` finds nothing else wrong, `next` puts what you wrote next to the sources once more: every contradiction and unknown, every statement that only a document or a comment supports, and every one whose names aren't in the lines it cites. Compare the words with the lines, then correct the page, or write in `<root>/.bigbang/notes/second-look.md` why the statement stands. This is where false statements are caught, so don't hurry through it.
+4. **The second look.** When `<bb> check` finds nothing else wrong, `next` puts what you wrote next to the sources once more: every contradiction and unknown, every statement that only a document or a comment supports, and every one whose names aren't in the lines it cites. For each unknown it adds the parts of the code most likely to answer it, also from files you never opened: read them, because many unknowns turn out to be answered there. Compare the words with the lines, then correct the page, or write in `<root>/.bigbang/notes/second-look.md` why the statement stands. This is where false statements are caught, so don't hurry through it.
 
 **Never write that something "was not checked" or "isn't in the lines read".** Check it. The script refuses such sentences.
 
@@ -172,7 +171,7 @@ Inferences become part of the KB, not guesses hidden in prose: each component's 
 
 Write the first entry of `changelog.md`, and `manifest.json` last. Then:
 
-1. **Run `<bb> check`.** It checks the citations, links, pages, manifest and open questions, and that every page got its notes. It also fills in the page hashes, adds what was read to `sources.md`, and adds "Where the code is" to each component page. Fix what it reports. When only the second look is left, it sends you back to `next`; run `check` again after that, until it passes.
+1. **Run `<bb> check`.** It checks the citations, links, pages, manifest and open questions, and that every page got its notes. It also fills in the page hashes, adds what was read to `sources.md`, and adds "Where the code is" to each component page and "Where the other code is" to `architecture.md`. Fix what it reports. When only the second look is left, it sends you back to `next`; run `check` again after that, until it passes.
 2. **Check by reading,** for a sample of about 15 citations spread over the pages, that the cited lines say what the page claims (`<bb> open`). The script can't judge that.
 
 ### Step 6: Write the project skill
@@ -223,7 +222,7 @@ Only if `knowledgebase.html` is true: follow `references/html.md` and write `<ro
 Only when Node.js 18 or later isn't available, or your tool can't run commands. The knowledge base is the same; what is lost is the proof of what was read.
 
 - **Step 1:** check the T0 against `<skill>/t0.schema.json` and the rules in step 1 yourself. Create `.bigbang/` with `state.json` (`"status": "in-progress"`, `"completed_steps": []`, format in `references/knowledgebase.md`) and `.gitignore` (`cache/` and `notes/`), and `.gitattributes` (`* text=auto eol=lf`) next to the T0. After each step, append its number to `completed_steps`; a resumed run starts at the first one missing.
-- **Step 4:** list each source's files, apply the excludes (`references/safety.md`), and read every file that `references/sources.md`, "Depth", names for the configured depth, **in full**. Write the notes per source to `.bigbang/notes/<id>.md`. For the key code, take the files that bring the most parts together, at least one per component. Then take the claims you marked `CHECK:` and `CONFLICT:` and look each one up.
+- **Step 4:** list each source's files, apply the excludes (`references/safety.md`), and read every file that `references/sources.md`, "Depth", names for the configured depth, **in full**. Write the notes per source to `.bigbang/notes/<id>.md`. For the key code, take the files that bring the most parts together, at least one per component. Then take what you marked `CONFLICT:` and look each one up.
 - **Step 5:** before you write a page, reread the notes that belong to it; don't write from memory. At the end, go through all notes once more and add what is on no page. Search all sources before calling anything unknown. Check every citation by hand: the path exists, the lines are within the file. Compute the page hashes for `manifest.json`.
 - **Step 9:** copy the T0 to `.bigbang/T0.last.yaml` (with `extends`, the resolved T0 as YAML), set `state.json` to `"status": "complete"` with the finish time and a `history` entry. Don't write `run.json` or `code-map.jsonl`.
 - **Say so:** add the line "What was read wasn't checked by bigbang's script." to `sources.md`, and tell the user the same.

@@ -165,40 +165,6 @@ function take(progress, source, files, max, redact) {
 
 export const notesPath = (dirs, id, n) => path.join(dirs.notes, id, `${String(n).padStart(2, "0")}.md`);
 
-/** "CHECK: none" says that there is no claim. */
-export const NO_CLAIM = /^(none|nothing|no claims?|n\/a)\b/i;
-
-// Only letters and digits, without markdown: how a quote and its document are compared.
-const bareWords = (text) => text.replace(/\]\([^)]*\)/g, "]").replace(/<[^>]+>/g, " ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-
-/**
- * CHECK lines must hold what a document says, in its own words. An AI that writes down
- * its own version compares the code with itself, and finds everything fine.
- * Returns [{line, problem}]. read(path) returns the lines of a file, or null.
- */
-export function checkQuotes({ text, id, files, read }) {
-  const kinds = new Map(files.map((f) => [f.path, f.kind]));
-  const isDoc = (p) => ["docs", "changelog"].includes(kinds.get(p)) || /\.(md|mdx|rst|adoc|txt)$/i.test(p);
-  const out = [];
-  for (const line of text.split(/\r?\n/)) {
-    const m = line.match(/^\W*CHECK(?!\w)\W*?(["“].+|\w.*)$/);
-    if (!m || NO_CLAIM.test(m[1])) continue;
-    const refs = [...m[1].matchAll(/\[([a-z0-9][a-z0-9_-]*):([^\]#]+)[^\]]*\]/g)];
-    const own = refs.filter((r) => r[1] === id && isDoc(r[2]));
-    if (!own.length) {
-      if (!refs.some((r) => r[1] !== id && isDoc(r[2]))) out.push({ line, problem: "it cites no document. What you read in code or config is a fact: leave out CHECK" });
-      continue;
-    }
-    const said = m[1].replace(/\[[a-z0-9][a-z0-9_-]*:[^\]]*\]/g, " ");
-    const quotes = [said.match(/["“](.+)["”]/)?.[1], ...[...said.matchAll(/["“]([^"“”]+)["”]/g)].map((q) => q[1])].filter(Boolean)
-      .map((q) => q.split(/…|\.\.\./).map(bareWords).filter(Boolean)).filter((parts) => parts.join(" ").length >= 8);
-    if (!quotes.length) { out.push({ line, problem: "quote the document's own words, between \" and \"" }); continue; }
-    const docs = own.map((r) => bareWords((read(r[2]) ?? []).join(" ")));
-    if (!quotes.some((parts) => docs.some((d) => parts.every((q) => ` ${d} `.includes(` ${q} `))))) out.push({ line, problem: `these words aren't in ${own[0][2]}. Copy the document's own words` });
-  }
-  return out;
-}
-
 /** Which units of a packet the notes say nothing about, and which hold "nothing relevant". */
 export function checkNotes(units, text) {
   const missing = [];
@@ -251,8 +217,6 @@ export function nextPacket({ plan, dirs, source, t0, max = DEFAULT_CHARS, worker
       const text = fs.readFileSync(file, "utf8");
       const { missing, nothing } = checkNotes(open.units, text);
       if (missing.length) return { blocked: { n: open.n, file, missing } };
-      const quotes = checkQuotes({ text, id: source.id, files, read: (f) => (files.some((x) => x.path === f) ? renderFile(source.root, f, { redact }) : null) });
-      if (quotes.length) return { blocked: { n: open.n, file, quotes } };
       p.done.push({ n: open.n, units: open.units, nothing });
       delete p.open[worker];
     }

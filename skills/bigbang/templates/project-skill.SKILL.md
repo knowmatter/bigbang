@@ -43,14 +43,21 @@ Text between `<!-- human -->` and `<!-- /human -->` on a page was written by the
 `{{root_path}}/.bigbang/code-map.jsonl` lists where things are in all of the project's code: one line per file, with its path, its classes and functions with their line numbers, and its routes, tables and settings. Most code isn't described on any page. When the pages don't answer a question, or only in part:
 
 1. Search the map for words the code would use, e.g. `grep -i refund`. Don't read the whole file: it is long. If it doesn't exist, search the source itself.
-2. Open the file it names in the source, at those lines.
+2. Open the file it names in the source, at those lines. "The sources behind it", below, says where the files are.
 3. Answer from the lines you read, and cite them.
 
 The map says where to look, never what the code does.
 
 ### The sources behind it
 
-`{{root_path}}/T0.yaml` lists where every source lives (under `sources`; a whole project or org may be one entry). `{{root_path}}/.bigbang/state.json` lists every source, including each repo of a collection, with the revision the KB was built from. When the KB isn't detailed enough, follow a citation to the source itself if it is available on this machine or through your tools.
+`{{root_path}}/T0.yaml` lists where every source lives (under `sources`; a whole project or org may be one entry). `{{root_path}}/.bigbang/state.json` lists every source, including each repo of a collection, with the revision the KB was built from. When the KB isn't detailed enough, follow a citation to the source itself.
+
+**Where the source files are on this machine:**
+- A local source is read in place: its `from`, relative to `T0.yaml`.
+- Everything else is in bigbang's cache: the folder in `BIGBANG_CACHE` if that is set, else `{{root_path}}/../../.bigbang-cache/` in a hub, else `{{root_path}}/.bigbang/cache/`. `cache` in `state.json` is each source's folder in there, e.g. `git/github.com/example-bookshop/storefront@main`.
+- The cache isn't committed, so on another machine it can be missing. A git source can then be cloned into its folder there: `git clone --depth 1 <from> <folder>`. If that isn't possible, say so.
+
+Searching the whole disk for a source is slow and doesn't find it: the folder's name ends in `@<branch>`.
 
 ### Environments
 

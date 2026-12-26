@@ -136,8 +136,6 @@ function writePages(p, questions = QUESTIONS) {
 }
 /** Write the pages, and take the notes for each one until the script has nothing left to hand out. */
 async function finishWriting(p, questions = QUESTIONS) {
-  const own = questions.split("## Unknown")[0].split("\n").filter((l) => /^\d+\./.test(l)).map((l, i) => `X${i + 1}: contradiction ${l.match(/\[[^\]]+\]/g).join(" ")} both can't be true`);
-  fs.appendFileSync(p.file(".bigbang/notes/compare.md"), own.join("\n") + "\n");
   write(p.root, { ".bigbang/notes/page-plan.md": "none: a very small shop, everything is on the other pages\n", ".bigbang/notes/team-questions.md": TEAM });
   writePages(p, questions);
   for (let i = 0; i < 60; i++) {
@@ -156,7 +154,7 @@ async function secondLook(p) {
     const { out } = await p.bb("next");
     if (!/^Second look/.test(out)) return shown.join("\n");
     shown.push(out);
-    fs.appendFileSync(p.file(".bigbang/notes/second-look.md"), [...out.matchAll(/^(R\d+) \(/gm)].map((m) => `${m[1]}: stands [shop:src/index.js#L2] the code shows it\n`).join(""));
+    fs.appendFileSync(p.file(".bigbang/notes/second-look.md"), out.split(/\n(?=R\d+ \()/).slice(1).map((b) => `${b.match(/^R\d+/)[0]}: stands ${b.match(/most likely to answer it:\n\s*(\[.+\])/)?.[1] ?? "[shop:src/index.js#L2]"} the code shows it\n`).join(""));
   }
   throw new Error("the second look never ended");
 }
@@ -296,7 +294,7 @@ test("several workers read one source at the same time without overlap", async (
 test("compare lines up the claims and wants evidence for each verdict", async () => {
   const p = hub();
   await p.bb("start", "shop"); p.record();
-  const { out } = await readAll(p, 'CHECK: "supports payments in EUR and USD" [shop:README.md#L3]');
+  const { out } = await readAll(p, "CONFLICT: the README promises EUR and USD, the code only takes EUR [shop:README.md#L3] [shop:src/config.js#L1]");
   assert.match(out, /Port 8081 appears with an encrypted and with an unencrypted address/);
   assert.match(out, /folder tree in README\.md shows `src\/web`/);
   assert.match(out, /`src\/handlers\/orders\.js`, which doesn't exist/);
@@ -305,12 +303,11 @@ test("compare lines up the claims and wants evidence for each verdict", async ()
   assert.match(out, /`SHOP_OLD_LIMIT`/);
   assert.match(out, /`SHOP_DEBUG_LEVEL`/);
   assert.doesNotMatch(out, /BACKUP_BUCKET|BACKUP_READY/);
-  assert.match(out, /guide:guide\.md#L5\] The current release is 2\.0\.0/);
-  const id = out.match(/^(C\d+): The document says: "supports payments in EUR and USD"/m)[1];
+  const id = out.match(/^(C\d+): Noted while reading: the README promises EUR and USD/m)[1];
   // The line itself is shown, not only what the AI wrote down.
   assert.match(out, /shop:README\.md#L3\] The shop supports payments in EUR and USD\./);
-  write(p.root, { ".bigbang/notes/compare.md": `${id}: fine [shop:README.md#L3] says so` });
-  assert.match((await p.bb("next")).out, /cites only the document that makes the claim/);
+  write(p.root, { ".bigbang/notes/compare.md": `${id}: fine it says so` });
+  assert.match((await p.bb("next")).out, /Your verdict needs the place that settles it/);
   await settleClaims(p, (i) => (i === id ? `${i}: contradiction [shop:README.md#L3] [shop:src/config.js#L1] only EUR` : `${i}: fine [shop:src/index.js#L2]`));
   writePages(p);
   // A contradiction that isn't on the open questions page is reported.
@@ -409,25 +406,17 @@ test("the writing goes page by page, each with the notes that belong to it", asy
   assert.match((await p.bb("next")).out, /every fact has its place/);
 });
 
-test("the check refuses \"not checked\", and contradictions that weren't judged to be one", async () => {
+test("the check refuses \"not checked\", and a contradiction found while writing gets a second look", async () => {
   const p = hub();
   await runTo(p);
   const second = QUESTIONS.replace("## Unknown", "2. The shop and the guide differ. [shop:src/config.js#L1] [guide:guide.md#L5]\n\n## Unknown");
   writePages(p, second);
-  let r = await p.bb("check");
+  const r = await p.bb("check");
   assert.equal(r.code, 1);
-  assert.match(r.out, /1 problem to fix/);
-  assert.match(r.out, /"The shop and the guide differ[^"]*": no verdict says this is a contradiction/);
-  fs.appendFileSync(p.file(".bigbang/notes/compare.md"), "X7: fine [shop:src/config.js#L1] [guide:guide.md#L5] two separate settings\n");
-  assert.match((await p.bb("check")).out, /you judged this "fine" in X7/);
-  fs.appendFileSync(p.file(".bigbang/notes/compare.md"), "X7: contradiction [shop:src/config.js#L1] [guide:guide.md#L5] the same setting twice\n");
-  await secondLook(p);
+  assert.match(r.out, /1 problem to fix:\n  1 open question or statement without a second look/);
+  assert.match(await secondLook(p), /contradiction\): The shop and the guide differ/);
   assert.equal((await p.bb("check")).code, 0);
-  // A judged contradiction must be on the page.
-  writePages(p);
-  assert.match((await p.bb("check")).out, /open-questions\.md: X7 \(contradiction\) isn't there: .*the same setting twice/);
 
-  writePages(p, second);
   const says = async (text, file = "operations.md") => {
     write(p.file("knowledgebase"), { [file]: page(file, `${text} [shop:src/index.js#L1]`) });
     return /says you didn't look/.test((await p.bb("check")).out);
@@ -436,19 +425,6 @@ test("the check refuses \"not checked\", and contradictions that weren't judged 
   for (const t of ["The token's signature is not verified by the gateway.", "Emails are not confirmed before checkout.", "A user whose email has not been verified can't log in.", "Orders not read by the job stay in the queue.", "The client reads the file to the end.", "<!-- human -->\nThis was not checked.\n<!-- /human -->", "Write `was not checked` to the log."]) assert.ok(!(await says(t)), t);
   write(p.file("knowledgebase"), { "operations.md": page("Operations") });
   assert.ok(!(await says("The wiki was not opened: no access.", "sources.md")));
-});
-
-test("a claim holds the document's own words", async () => {
-  const p = hub();
-  await p.bb("start", "shop"); p.record();
-  const packet = (await p.bb("next")).out;
-  const says = async (line) => { takeNotes(p, packet, line); const { out } = await p.bb("next"); return /CHECK lines? to fix/.test(out) ? out : ""; };
-  // The AI's own version, words that aren't there, and code: all refused.
-  assert.match(await says("CHECK: payments work in euros and dollars [shop:README.md#L3]"), /quote the document's own words/);
-  assert.match(await says('- **CHECK:** "payments work in euros and dollars" [shop:README.md#L3]'), /these words aren't in README\.md/);
-  assert.match(await says('CHECK: "listens on port 8081" [shop:src/index.js#L2]'), /it cites no document/);
-  // Markdown, case and a left-out part don't matter, and "none" is no claim.
-  assert.equal(await says('- CHECK: none needed, only facts from CI\n- CHECK: "Set SHOP_SIGNIN_MODE to off … the guide is at src/handlers/orders.js" (sign-in) [shop:README.md#L11-L13]'), "");
 });
 
 test("a link in a document to a file that isn't there is compared", async () => {
@@ -557,11 +533,12 @@ test("the second look puts an unknown next to the lines around it, and names fil
 test("every conflict the AI notes is compared, also one noted later", async () => {
   const p = hub();
   await p.bb("start", "shop"); p.record();
-  const many = Array.from({ length: 60 }, (_, i) => `- ${i % 3 ? "CONFLICT" : "CHECK"}: rule ${i} of the guide differs [guide:guide.md#L${1 + (i % 3)}]`).join("\n");
+  const many = Array.from({ length: 60 }, (_, i) => `- CONFLICT: rule ${i} of the guide differs [guide:guide.md#L${1 + (i % 3)}]`).join("\n") + "\n- CONFLICT: none in the other files";
   await readAll(p, many);
   let { out } = await p.bb("next");
   const total = +out.match(/^Compare: 0 of (\d+)/)[1];
   assert.ok(total >= 60, `${total} claims`);
+  assert.doesNotMatch(out, /none in the other files/);
   await settleClaims(p); await finishWriting(p);
   assert.equal((await p.bb("check")).code, 0);
   const notes = p.file(`.bigbang/notes/shop/${fs.readdirSync(p.file(".bigbang/notes/shop"))[0]}`);
@@ -576,7 +553,7 @@ test("every conflict the AI notes is compared, also one noted later", async () =
   assert.equal((await p.bb("check")).code, 0);
 });
 
-test("an unknown needs the code opened, and the questions a team asks need an answer", async () => {
+test("the questions a team asks need an answer", async () => {
   const p = hub({ depth: "quick" });
   fs.mkdirSync(path.join(p.repo, "src/deep/er/still"), { recursive: true });
   fs.writeFileSync(path.join(p.repo, "src/deep/er/still/parcel.js"), "// how long a parcel waits\nexport const parcelDays = 9;\n");
@@ -584,9 +561,9 @@ test("an unknown needs the code opened, and the questions a team asks need an an
   assert.equal((await p.bb("check")).code, 0);
   const asks = QUESTIONS.replace("## Unknown\n\nNone.", '## Unknown\n\n2. **How long does a parcel wait?** Nobody says. Searched: "parcel days", "parcel waits"');
   writePages(p, asks);
-  await p.bb("search", "parcel days"); await p.bb("search", "parcel waits");
-  assert.match((await p.bb("check")).out, /How long does a parcel wait.*haven't opened/);
-  await p.bb("open", "shop:src/deep/er/still/parcel.js");
+  await p.bb("search", "parcel days");
+  assert.match((await p.bb("check")).out, /How long does a parcel wait.*no search for "parcel waits" was run/);
+  await p.bb("search", "parcel waits");
   assert.match(await secondLook(p), /parcel\.js#L2\] export const parcelDays = 9;/);
   assert.equal((await p.bb("check")).code, 0);
 
@@ -597,6 +574,75 @@ test("an unknown needs the code opened, and the questions a team asks need an an
   assert.match(await team(TEAM.replace(/^Q1:.*$/m, 'Q1: open "Who feeds the cat?"')), /Q1: write open/);
   assert.match(await team(TEAM.replace(/^Q1:.*$/m, "Q1: not relevant")), /Q1: say why/);
   assert.match(await team(TEAM.replace(/^Q1:.*$/m, 'Q1: open "How long does a parcel wait?"').replace(/^Q2:.*$/m, "- **Q2**: answered by operations.md and security.md")), /All checks passed/);
+});
+
+test("an unknown is put next to the code most likely to answer it, and can't stand without it", async () => {
+  const p = hub({ depth: "quick" });
+  const other = Array.from({ length: 40 }, (_, i) => `  if (order.step === ${i}) return "step ${i}";`);
+  write(p.repo, {
+    // The answer: far down in the file, in other words than the question, and no search was run for it.
+    "src/shipping/parcel-timer.js": ["import { parcelDays, parcelReturn } from '../types/parcel.js';", "export function step(order) {", ...other, "}", "export function returnParcel(parcel) {", "  if (parcel.age > parcelDays) {", "    return sendBack(parcel);", "  }", "}"],
+    "src/types/parcel.js": ["export const parcelDays = 9;", "export const parcelReturn = 'return';", "export const parcelWaits = 'waits';"],
+    "src/other/colour.js": "export function paint(colour) { if (colour) return colour; }\n",
+  });
+  await runTo(p);
+  assert.equal((await p.bb("check")).code, 0);
+  writePages(p, QUESTIONS.replace("## Unknown\n\nNone.", '## Unknown\n\n2. **When does a parcel that waits too long return?** Nobody says. Searched: "parcel waits", "waiting parcel"'));
+  await p.bb("search", "parcel waits", "waiting parcel");
+  // Nothing was opened, and that isn't a problem to fix: the second look brings the code.
+  assert.match((await p.bb("check")).out, /1 problem to fix:\n  1 open question or statement without a second look/);
+  const { out } = await p.bb("next");
+  assert.match(out, /Parts of the code most likely to answer it:[\s\S]*\[shop:src\/shipping\/parcel-timer\.js#L\d+-L\d+\][\s\S]*if \(parcel\.age > parcelDays\) \{\n.*return sendBack/);
+  assert.ok(!out.includes("colour.js"));
+  const id = out.match(/^(R\d+) \(open-questions\.md; unknown\)/m)[1];
+  const stands = (text) => write(p.root, { ".bigbang/notes/second-look.md": `${p.read(".bigbang/notes/second-look.md").replace(new RegExp(`^${id}:.*\n`, "gm"), "")}${id}: stands ${text}\n` });
+  stands("the readme says nothing about it [shop:README.md#L1]");
+  assert.match((await p.bb("next")).out, /Your line: cite one of the parts below, or a file you opened for it/);
+  stands("it goes back after some days, but nobody says why nine [shop:src/shipping/parcel-timer.js#L44]");
+  assert.match((await p.bb("check")).out, /All checks passed/);
+  // With little room, the least likely parts are left out, not cut.
+  fs.rmSync(p.file(".bigbang/notes/second-look.md"));
+  const small = (await p.bb("next", "--max-chars", "5600")).out;
+  assert.ok(Buffer.byteLength(small) <= 5600, `${Buffer.byteLength(small)}`);
+  assert.match(small, /sendBack/);
+});
+
+test("a path that holds brackets can be cited, planned, opened and left out", async () => {
+  const p = hub({ depth: "quick" });
+  write(p.repo, { "src/app/[...slug]/page.js": ["export function Page() {", "  return 1;", "}"], "src/app/[[...all]]/page.js": "export function All() { return 2; }\n", "src/app/[id]/page.js": "export function One() { return 3; }\n" });
+  await runTo(p);
+  const cite = async (text) => { write(p.file("knowledgebase"), { "development.md": page("Development", `${p.cites.join("\n")}\n${text}`) }); return (await p.bb("check")).out; };
+  assert.match(await cite("The page returns 1 [shop:src/app/[...slug]/page.js#L2], the other 2 [shop:src/app/[[...all]]/page.js#L1]."), /All checks passed/);
+  assert.match(await cite("The page returns 1 [shop:src/app/[...slug]/page.js#L9]."), /page\.js#L9\]/);
+  assert.match(await cite("The page returns 1 [shop:src/app/[...slug]/none.js#L1]."), /none\.js#L1\]/);
+  assert.match((await p.bb("open", "[shop:src/app/[...slug]/page.js#L1-L2]")).out, /export function Page/);
+  assert.match((await p.bb("open", "shop:src/app/[id]")).out + (await p.bb("open", "shop:src/app/[id]/page.js")).out, /export function One/);
+  await cite("");
+  write(p.root, { ".bigbang/notes/page-plan.md": "components/web.md: [shop:src/app/[...slug]]\n" });
+  assert.match((await p.bb("next")).out, /components\/web\.md[\s\S]*shop:src\/app\/\[\.\.\.slug\] \| 1 file \| 1 in part \| Page/);
+  assert.ok(glob("src/app/[id]/page.js")("src/app/[id]/page.js") && glob("src/app/[id]")("src/app/[id]/page.js") && glob("src/[ab].js")("src/a.js") && !glob("src/[ab].js")("src/c.js"));
+});
+
+test("code that belongs to no component gets its own table, also after /gravity", async () => {
+  const p = hub({ depth: "quick" });
+  write(p.repo, { "src/orders/cancel.js": "export function cancelOrder(o) { if (o) return o; }\n", "packages/money/round.js": "export function roundMoney(m) { if (m) return m; }\n" });
+  await runTo(p);
+  write(p.root, { ".bigbang/notes/page-plan.md": "components/orders.md: [shop:src]\n" });
+  assert.match((await p.bb("next")).out, /^Page \d+ of \d+: components\/orders\.md/);
+  write(p.file("knowledgebase"), { "components/orders.md": page("Orders", "It starts here. [shop:src/index.js#L1-L2]"), "manifest.json": p.read("knowledgebase/manifest.json").replace(/"pages":\s*\[/, '"pages":[{"path":"components/orders.md","title":"Orders"},') });
+  for (let i = 0; i < 20 && /^(Page|Second look)/.test((await p.bb("next")).out); i++) await secondLook(p).catch(() => {});
+  assert.equal((await p.bb("finish")).code, 0);
+  const table = /## Where the other code is\n\nCode that belongs to no component page[\s\S]*\| `shop:packages\/money` \| 1 \| only mapped \| `roundMoney` \|/;
+  assert.match(p.read("knowledgebase/architecture.md"), table);
+  assert.ok(!p.read("knowledgebase/architecture.md").includes("src/orders") && !p.read("knowledgebase/components/orders.md").includes("packages/money"));
+  assert.equal(verifyProject(p.root).status, "verified");
+
+  write(p.repo, { "packages/money/tax.js": "export function addTax(m) { if (m) return m; }\n" });
+  write(p.root, { ".bigbang/state.json": JSON.stringify({ ...JSON.parse(p.read(".bigbang/state.json")), status: "updating", gravity: { started: "x", pages_written: ["architecture.md"], summary: "Tax." } }) });
+  const g = await p.bb("finish");
+  assert.equal(g.code, 0, g.out);
+  assert.match(p.read("knowledgebase/architecture.md"), /\| `shop:packages\/money` \| 2 \| only mapped \|/);
+  assert.equal(p.read("knowledgebase/architecture.md").match(/## Where the other code is/g).length, 1);
 });
 
 test("a fact that a page already has is named so on the next one, and parts stay put", async () => {
@@ -804,6 +850,18 @@ test("the code map names what a file defines, in each language", () => {
   assert.ok(!JSON.stringify(o).includes(PASSWORD));
   assert.deepEqual(outline("CREATE TABLE IF NOT EXISTS orders (id int);", "a.sql").tables, ["orders"]);
   assert.deepEqual(outline("whatever it is", "a.zig"), { lines: 1 });
+});
+
+test("a table of code has at most 30 rows and still counts every file", async () => {
+  const { areaRows } = await lib("codemap.mjs");
+  const file = (path, logic) => ({ id: "shop", path, component: "", kind: "code", logic, names: ["x:1"], uses: 0 });
+  const files = [...Array.from({ length: 45 }, (_, i) => [1, 2, 3, 4].map((n) => file(`packages/types/src/t${i}/f${n}.ts`, 0))), ...Array.from({ length: 12 }, (_, i) => [1, 2, 3, 4].map((n) => file(`packages/core/src/m${i}/f${n}.ts`, 50 + i)))].flat();
+  const rows = areaRows({ map: { files }, states: new Map(), belongs: () => true });
+  assert.ok(rows.length <= 30, `${rows.length} rows`);
+  assert.equal(rows.reduce((n, r) => n + r.files, 0), files.length);
+  // What decides something keeps its own row, the types are put together.
+  for (let i = 0; i < 12; i++) assert.ok(rows.some((r) => r.area === `shop:packages/core/src/m${i}`), `m${i}`);
+  assert.ok(rows.some((r) => r.area.startsWith("shop:packages/types")));
 });
 
 test("key code: a small project is read completely, in a large one every component gets some", () => {

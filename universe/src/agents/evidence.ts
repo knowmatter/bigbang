@@ -2,6 +2,8 @@
 // Citations are verified only against it, so an answer can't cite a page or
 // file the agent never read (see citations.ts).
 
+import { CITED_PATH } from "../shared/citation.js";
+
 export interface KbEvidence {
   kind: "kb";
   path: string;
@@ -46,7 +48,7 @@ export class EvidenceRecord {
 }
 
 // [microservices-demo:src/frontend/main.go#L149-L163], the way KB pages cite sources.
-const KB_STYLE_SOURCE_CITATION = /\[([a-z0-9][a-z0-9._-]*):([^\]\s#]+)(?:#L(\d+)(?:-L?(\d+))?)?\]/g;
+const KB_STYLE_SOURCE_CITATION = new RegExp(`\\[([a-z0-9][a-z0-9._-]*):(${CITED_PATH})(?:#L(\\d+)(?:-L?(\\d+))?)?\\]`, "g");
 
 /**
  * The source citations inside a KB page the agent read. Repeating one is

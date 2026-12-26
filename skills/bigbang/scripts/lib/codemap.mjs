@@ -248,6 +248,52 @@ export function loadMap({ sources, t0, dirs, fresh = false }) {
 }
 
 // ---------------------------------------------------------------------------
+// Finding a file by words
+
+const stem = (w) => (w.length > 4 ? w.replace(/(?:ing|ed|es|s)$/, "") : w);
+// Rare in code, so they would count as telling words.
+const FILLER = new Set("the and for are was were has have had does did not but its this that these those with without from into onto than then when where which what who whom whose why how any all some each every both can could may might must should would will shall there their they them you your our ours his her him she one two out over under about after before again also only just more most much many such same other another very being been isn doesn don didn aren hasn wasn won an as at be by do he if in is it me my no nor of on or so to up us we am".split(" "));
+/** The words of a text or a name, without their endings and filler words: "StatusNotifications" gives status, notification. */
+export const termsOf = (text) => (splitNames(text).match(/[\p{L}\p{N}]{2,}/gu) ?? []).filter((w) => !FILLER.has(w)).map(stem);
+
+/** Lists of types and constants: they have the names, but decide nothing. */
+export const isThin = (f) => CODE_KINDS.has(f.kind) && f.kind !== "migration" && !f.logic;
+
+/**
+ * Prepares a search over the map. find(text) returns [{f, score}], best first: a word counts
+ * most in the path, a rare word more than a common one, and a file that decides something
+ * more than a list of types. weight(term) says how much a word tells files apart.
+ */
+export function finder(map) {
+  const files = [];
+  const inFiles = new Map();
+  for (const f of map.files) {
+    if (f.kind === "docs" || f.kind === "changelog") continue;
+    const tf = new Map();
+    const count = (text, n) => { for (const t of new Set(termsOf(text))) tf.set(t, (tf.get(t) ?? 0) + n); };
+    count(f.path, 4);
+    count((f.names ?? []).map(nameOf).join(" "), 1);
+    count([...(f.routes ?? []), ...(f.tables ?? []), ...(f.env ?? []), f.about ?? ""].join(" "), 1);
+    count(f.words ?? "", 1);
+    for (const t of tf.keys()) inFiles.set(t, (inFiles.get(t) ?? 0) + 1);
+    files.push({ f, tf });
+  }
+  const weight = (t) => { const n = inFiles.get(t); return n ? Math.log(1 + (files.length - n + 0.5) / (n + 0.5)) : 0; };
+  const find = (text) => {
+    const terms = [...new Set(termsOf(text))].filter((t) => inFiles.has(t));
+    const out = [];
+    for (const { f, tf } of files) {
+      let score = 0;
+      let got = 0;
+      for (const t of terms) { const n = tf.get(t); if (n) { got++; score += weight(t) * n * 2.2 / (n + 1.2); } }
+      if (got) out.push({ f, got, of: terms.length, score: score * (1 + Math.min(f.logic ?? 0, 20) / 40) });
+    }
+    return out.sort((a, b) => b.score - a.score || (a.f.path < b.f.path ? -1 : 1));
+  };
+  return { find, weight };
+}
+
+// ---------------------------------------------------------------------------
 // Areas: folders that belong together
 
 const PASS = /^(src|lib|libs|source|main|app|pkg|internal|java|kotlin)$/i;
@@ -382,7 +428,7 @@ export function areaRows({ map, states, belongs }) {
     r.list.push(f);
     rows.set(a, r);
   }
-  return [...rows.values()].sort((a, b) => b.logic - a.logic || b.files - a.files || (a.area < b.area ? -1 : 1)).map((r) => {
+  return fold([...rows.values()]).sort((a, b) => b.logic - a.logic || b.files - a.files || (a.area < b.area ? -1 : 1)).map((r) => {
     const best = r.list.sort((a, b) => scoreOf(b, 2000) - scoreOf(a, 2000) || (b.uses ?? 0) - (a.uses ?? 0));
     const names = [...new Set(best.map(mainName).filter(Boolean))];
     return { area: r.area, files: r.files, full: r.full, part: r.part, names };
@@ -396,24 +442,57 @@ export const areaLines = (rows) => rows.slice(0, MAX_ROWS).map((r) => `  ${r.are
 
 const BLOCK = /\n*<!-- bigbang:code -->[\s\S]*?<!-- \/bigbang:code -->/;
 
-function codeBlock(rows) {
+/**
+ * Too many folders for one table: put folders together under the one they are in, those with
+ * the least logic first. So lists of types take one row, and every file is still counted.
+ */
+function fold(rows) {
+  while (rows.length > MAX_ROWS) {
+    const groups = new Map();
+    for (const r of rows) {
+      const parts = r.area.split("/");
+      for (let n = parts.length; n > 0; n--) { const a = parts.slice(0, n).join("/"); if (!groups.has(a)) groups.set(a, []); groups.get(a).push(r); }
+    }
+    let best = null;
+    for (const [area, list] of groups) {
+      if (list.length < 2) continue;
+      const g = { area, list, logic: list.reduce((n, r) => n + r.logic, 0) };
+      if (!best || g.logic < best.logic || (g.logic === best.logic && g.area.length > best.area.length)) best = g;
+    }
+    if (!best) break;
+    const sum = (k) => best.list.reduce((n, r) => n + r[k], 0);
+    rows = rows.filter((r) => !best.list.includes(r)).concat({ area: best.area, files: sum("files"), full: sum("full"), part: sum("part"), logic: best.logic, list: best.list.flatMap((r) => r.list) });
+  }
+  return rows;
+}
+
+/** The page with the table of all code that belongs to no component page, such as shared packages. */
+export const REST_PAGE = "architecture.md";
+
+/** The pages that get a table, each with its rows. */
+export function codeTables({ map, states, owner, planned }) {
+  const own = [...new Set(planned.map((x) => x.page).filter((x) => x.startsWith("components/")))];
+  return [...own, REST_PAGE].map((page) => ({ page, rows: areaRows({ map, states, belongs: (f) => (page === REST_PAGE ? !owner(f) : owner(f) === page) }) }));
+}
+
+function codeBlock(rows, rest) {
   const files = rows.reduce((n, r) => n + r.files, 0);
   const read = rows.reduce((n, r) => n + r.full + r.part, 0);
-  const rest = rows.slice(MAX_ROWS);
+  const more = rows.slice(MAX_ROWS);
   return [
-    "<!-- bigbang:code -->", "## Where the code is", "",
-    `${plural(files, "code file")}, of which ${read === files ? "all" : read} ${read === 1 ? "was" : "were"} read for this knowledge base.${read < files ? " \"Only mapped\" means that nobody read the code: the names say where to look, not what it does." : ""} Counted by bigbang's script.`, "",
+    "<!-- bigbang:code -->", rest ? "## Where the other code is" : "## Where the code is", "",
+    `${rest ? "Code that belongs to no component page, such as shared packages: " : ""}${plural(files, "code file")}, of which ${read === files ? "all" : read} ${read === 1 ? "was" : "were"} read for this knowledge base.${read < files ? " \"Only mapped\" means that nobody read the code: the names say where to look, not what it does." : ""} Counted by bigbang's script.`, "",
     "| Folder | Files | Read | Main names |", "|---|---|---|---|",
     ...rows.slice(0, MAX_ROWS).map((r) => `| \`${r.area}\` | ${r.files} | ${howRead(r)} | ${r.names.slice(0, 6).map((n) => `\`${n}\``).join(", ")} |`),
-    ...(rest.length ? ["", `And ${plural(rest.length, "smaller folder")} with ${plural(rest.reduce((n, r) => n + r.files, 0), "file")}.`] : []),
+    ...(more.length ? ["", `And ${plural(more.length, "smaller folder")} with ${plural(more.reduce((n, r) => n + r.files, 0), "file")}.`] : []),
     "<!-- /bigbang:code -->",
   ].join("\n");
 }
 
-/** Put the block into a component page. Returns true when the page changed. */
-export function writeCodeBlock(file, rows) {
+/** Put the table into a page. rest: it is about code outside the components. Returns true when the page changed. */
+export function writeCodeBlock(file, rows, rest = false) {
   const text = fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
-  const block = rows.length ? `\n\n${codeBlock(rows)}` : "";
+  const block = rows.length ? `\n\n${codeBlock(rows, rest)}` : "";
   const next = BLOCK.test(text) ? text.replace(BLOCK, () => block) : block ? `${text.trimEnd()}${block}\n` : text;
   if (next === text) return false;
   writeText(file, next);

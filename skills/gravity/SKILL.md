@@ -140,7 +140,7 @@ Follow `<bigbang>/references/knowledgebase.md` for the format and the audience l
 - **Redaction** runs again on everything you write.
 - **Cascade.** After the direct updates, apply the cascade rules in `impact.md` (index, overview, architecture, glossary, open questions, sources).
 - **Leave "What was read" on `sources.md` as it is** (between the `<!-- bigbang:reading -->` markers). It describes the full bigbang run.
-- **Leave "Where the code is" on component pages to the script** (between the `<!-- bigbang:code -->` markers). `<bb> check` updates it on the pages you wrote.
+- **Leave "Where the code is" on component pages and "Where the other code is" on `architecture.md` to the script** (between the `<!-- bigbang:code -->` markers). `<bb> check` updates it on the pages you wrote.
 - **Record progress.** After writing each page, add its path to `state.json` `gravity.pages_written`. An interrupted run can then resume, and the check in step 9 knows which pages are yours.
 
 ### Step 9: Changelog, project skill and check

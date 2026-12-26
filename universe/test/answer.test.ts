@@ -26,6 +26,12 @@ describe("linkCitations", () => {
     ]);
   });
 
+  it("shows a pending citation of a path with brackets as one chip", () => {
+    const { text, chips } = linkCitations("In [src:shop:app/[...slug]/page.tsx#L3].", null);
+    expect(text).toBe("In [1](#cite-0).");
+    expect(chips[0]!.raw).toBe("[src:shop:app/[...slug]/page.tsx#L3]");
+  });
+
   it("leaves code blocks alone", () => {
     const answer = "See [kb:components/pay.md#how-it-works].\n\n```\n[kb:components/pay.md#how-it-works]\n```\n";
     expect(linkCitations(answer, checked).text).toBe("See [1](#cite-0).\n\n```\n[kb:components/pay.md#how-it-works]\n```\n");

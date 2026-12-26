@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { endCode, escapeRe, glob, isFile, readJson, sizeOf, writeJson } from "./util.mjs";
+import { CITATION, endCode, escapeRe, glob, isFile, readJson, sizeOf, withoutBrackets, writeJson } from "./util.mjs";
 import { listFiles, splitLines } from "./files.mjs";
 import { runDir } from "./packets.mjs";
 import { claimKey } from "./claims.mjs";
@@ -20,7 +20,7 @@ export const LEFT_BATCH = 40;
 // ---------------------------------------------------------------------------
 // The pages that differ per project: components, APIs, databases
 
-const REF = /\[([a-z0-9][a-z0-9_-]*):([^\]\n]+)\]/g;
+const REF = new RegExp(CITATION, "g");
 const clean = (p) => path.posix.normalize(p.trim().replace(/#.*$/, "") || ".").replace(/\/+$/, "") || ".";
 const under = (file, place) => place === "." || file === place || file.startsWith(place + "/");
 
@@ -93,11 +93,11 @@ export function collectNotes({ dirs, plan, claims, verdicts }) {
       for (const line of splitLines(fs.readFileSync(path.join(dir, f), "utf8"))) {
         const text = line.trim();
         if (!text || /^#|^```/.test(text) || /nothing relevant/i.test(text) || /^\W*nothing\b/i.test(plain(text))) { last = null; continue; }
-        const claim = text.match(/^\W*(CHECK|CONFLICT)\W+(.+)$/);
+        const claim = text.match(/^\W*CONFLICT\W+(.+)$/);
         if (claim) {
           last = null;
-          if (compared.has(claimKey(claim[2]))) continue;
-          notes.push({ source: id, text: `NOT COMPARED YET, look at the code before you use it: ${claim[2]}`, refs: refsOf(text) });
+          if (compared.has(claimKey(claim[1]))) continue;
+          notes.push({ source: id, text: `NOT COMPARED YET, look at the code before you use it: ${claim[1]}`, refs: refsOf(text) });
           continue;
         }
         const refs = refsOf(text);
@@ -111,7 +111,7 @@ export function collectNotes({ dirs, plan, claims, verdicts }) {
   for (const [id, v] of verdicts) {
     const item = claims?.items.find((i) => i.id === id);
     const refs = [...v.refs, ...(item?.places ?? []).map((p) => p.at)].map((r) => { const [, s, p] = r.match(/^([^:]+):(.*)$/); return { id: s, path: clean(p) }; });
-    const what = item ? `${item.question.replace(/^(The document says|Noted while reading): |\s*(Is that exactly what the code or config does|Which side does the code confirm)\?$/g, "")} ` : "";
+    const what = item ? `${item.question.replace(/^Noted while reading: |\s*Which side does the code confirm\?$/g, "")} ` : "";
     notes.push({ source: refs[0]?.id, verdict: v.verdict, text: `${id}, compared: ${v.verdict}. ${what}${v.text}`, refs });
   }
   return notes;
@@ -134,7 +134,7 @@ const TOPICS = {
 };
 
 const GENERIC = new Set(["src", "source", "app", "apps", "api", "apis", "server", "service", "services", "client", "web", "packages", "package", "libs", "docs", "config", "data", "database", "main", "core", "common", "shared", "openapi", "swagger", "schema", "migrations", "models", "routes"]);
-const plain = (text) => text.replace(/\[[^\]\n]*\]/g, " ");
+const plain = withoutBrackets;
 
 /** Which component page a file {id, path} belongs to. Of two nested components, the inner one. */
 export function ownerIn(planned) {

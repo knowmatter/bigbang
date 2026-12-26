@@ -3,9 +3,9 @@
 // `verify` afterwards, when the sources may not be on this machine.
 import fs from "node:fs";
 import path from "node:path";
-import { isDir, isFile, lfHash, plural, readJson, sha256, UserError, writeJson, writeText } from "./util.mjs";
+import { CITED, isDir, isFile, lfHash, plural, readJson, sha256, UserError, withoutBrackets, writeJson, writeText } from "./util.mjs";
 import { parseYaml } from "./t0.mjs";
-import { classify, listFiles, readSourceFile, splitLines } from "./files.mjs";
+import { listFiles, readSourceFile, splitLines } from "./files.mjs";
 import { normalizeQuery } from "./search.mjs";
 
 export const REQUIRED_PAGES = [
@@ -31,10 +31,12 @@ export function readPages(kb) {
 
 const withoutCode = (text) => text.replace(/^([ \t]*)(```|~~~)[\s\S]*?^\1\2.*$/gm, (m) => m.replace(/[^\n]/g, "")).replace(/`[^`\n]*`/g, "");
 
+const CITES = new RegExp(`\\[([a-z0-9][a-z0-9_-]*|T0):(?!\\s)(${CITED}+)\\](?!\\()`, "g");
+
 /** Citations in a page: [{id, path, from, to, raw}]. */
 export function citationsOf(text) {
   const out = [];
-  for (const m of withoutCode(text).matchAll(/\[([a-z0-9][a-z0-9_-]*|T0):([^\s\]][^\]\n]*)\](?!\()/g)) {
+  for (const m of withoutCode(text).matchAll(CITES)) {
     const [target, line] = m[1] === "T0" ? [m[2]] : m[2].split(/#(?=[^#]*$)/);
     const range = line?.match(/^L(\d+)(?:-L(\d+))?$/);
     out.push({ raw: m[0], id: m[1], path: target, badRange: line !== undefined && !range, from: range ? +range[1] : null, to: range ? +(range[2] ?? range[1]) : null });
@@ -142,12 +144,10 @@ export function readQuestions(text) {
 const start = (item) => `"${item.replace(/\s+/g, " ").slice(0, 70)}…"`;
 
 /**
- * searches: [{q, files, top}]; seenFiles: Set of "<id>:<path>" that were read or opened;
- * notRead: what the script knows wasn't read.
+ * searches: [{q, files, top}]; notRead: what the script knows wasn't read.
+ * Whether the code answers an unknown is looked at in the second look (review.mjs).
  */
-const ANSWERS = new Set(["entry", "route", "model", "code", "config", "deploy", "ci", "build", "migration"]);
-
-export function checkQuestions({ text, searches, seenFiles, notRead = [] }) {
+export function checkQuestions({ text, searches, notRead = [] }) {
   const problems = [];
   const add = (message) => problems.push({ page: "open-questions.md", message });
   const q = readQuestions(text);
@@ -157,20 +157,13 @@ export function checkQuestions({ text, searches, seenFiles, notRead = [] }) {
   for (const item of q.Contradictions ?? []) {
     if (new Set(citationsOf(item).map((c) => c.raw)).size < 2) add(`${start(item)}: a contradiction cites both sides`);
   }
-  const log = new Map(searches.map((s) => [s.q, s]));
+  const log = new Set(searches.map((s) => s.q));
   for (const item of q.Unknown ?? []) {
     const m = item.match(/Searched(?: for)?:\s*([^\n]*)/i);
     const terms = m ? [...m[1].matchAll(/["“`]([^"”`]+)["”`]/g)].map((t) => normalizeQuery(t[1])) : [];
     if (new Set(terms).size < 2) { add(`${start(item)}: search for it first, in at least two ways, and end the item with: Searched: "first words", "other words"`); continue; }
     const never = terms.filter((t) => !log.has(t));
-    if (never.length) { add(`${start(item)}: no search for ${never.map((t) => `"${t}"`).join(", ")} was run`); continue; }
-    const hits = terms.flatMap((t) => log.get(t).top ?? []);
-    if (hits.length && !hits.some((f) => seenFiles.has(f))) add(`${start(item)}: your searches found files you haven't opened, e.g. ${hits.slice(0, 2).join(", ")}. Look there first`);
-    else {
-      // Documents often don't have the answer; the code that uses a thing usually does.
-      const unopened = [...new Set(terms.flatMap((t) => (log.get(t).top ?? []).filter((f) => ANSWERS.has(classify(f.slice(f.indexOf(":") + 1), []))).slice(0, 3)))].filter((f) => !seenFiles.has(f));
-      if (unopened.length) add(`${start(item)}: your searches found it in ${unopened.slice(0, 3).join(", ")}, which you haven't opened. The answer may be there`);
-    }
+    if (never.length) add(`${start(item)}: no search for ${never.map((t) => `"${t}"`).join(", ")} was run`);
   }
   return problems;
 }
@@ -179,35 +172,7 @@ export function checkQuestions({ text, searches, seenFiles, notRead = [] }) {
 export const covers = (c, r) => c.id === r.id && c.path === r.path && (!c.from || !r.from || (c.from <= (r.to ?? r.from) && (c.to ?? c.from) >= r.from));
 
 /** Only the words of a text, to compare titles. */
-export const normalWords = (text) => text.replace(/\[[^\]]*\]/g, " ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-
-const overlap = (c, ref) => {
-  const m = ref.match(/^([^:]+):(.*?)(?:#L(\d+)(?:-L?(\d+))?)?$/);
-  if (!m || c.id !== m[1] || c.path !== m[2]) return false;
-  if (!c.from || !m[3]) return true;
-  return c.from <= +(m[4] ?? m[3]) && c.to >= +m[3];
-};
-
-/**
- * Every contradiction on the page was judged to be one. Two parts of a system with
- * different settings often look like a contradiction and aren't.
- */
-export function checkJudged({ text, claims, verdicts }) {
-  const problems = [];
-  const judged = [...verdicts].map(([id, v]) => {
-    const places = (claims?.items.find((i) => i.id === id)?.places ?? []).map((p) => p.at);
-    return { id, v, refs: v.refs, all: [...v.refs, ...places], need: Math.min(2, v.refs.length || places.length) };
-  });
-  for (const item of readQuestions(text).Contradictions ?? []) {
-    const cites = citationsOf(item);
-    const hits = (refs) => new Set(cites.filter((c) => refs.some((r) => overlap(c, r))).map((c) => c.raw)).size;
-    if (judged.some((j) => j.v.verdict === "contradiction" && j.need && hits(j.all) >= j.need)) continue;
-    const fine = judged.find((j) => j.v.verdict === "fine" && j.refs.length && hits(j.refs) >= j.need);
-    const how = problems.length ? "" : ". If both places can be true at once, such as two programs with their own settings, take it off the page. If not, add a line to compare.md: X1: contradiction [place] [place] <why both can't be true>";
-    problems.push({ page: "open-questions.md", message: `${start(item)}: ${fine ? `you judged this "fine" in ${fine.id}` : "no verdict says this is a contradiction"}${how}` });
-  }
-  return problems;
-}
+export const normalWords = (text) => withoutBrackets(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 /** Verdicts that aren't on the page: a contradiction needs one item that cites both sides. */
 export function checkListed({ text, claims, verdicts }) {
@@ -219,11 +184,11 @@ export function checkListed({ text, claims, verdicts }) {
   const anywhere = filesOf(text);
   for (const [id, v] of verdicts) {
     const item = claims.items.find((x) => x.id === id);
-    if (v.verdict === "fine" || (!item && id.startsWith("C"))) continue;
-    const files = [...new Set([...v.refs, ...(item?.places ?? []).map((p) => p.at)].map(fileOf))];
+    if (v.verdict === "fine" || !item) continue;
+    const files = [...new Set([...v.refs, ...item.places.map((p) => p.at)].map(fileOf))];
     const both = Math.min(2, new Set(v.refs.map(fileOf)).size || files.length);
     const listed = v.verdict === "contradiction" ? contradictions.some((c) => files.filter((f) => c.has(f)).length >= both) : files.some((f) => anywhere.has(f));
-    if (files.length && !listed) problems.push({ page: "open-questions.md", message: `${id} (${v.verdict}) isn't there: ${(item?.question ?? v.text).slice(0, 120)}` });
+    if (files.length && !listed) problems.push({ page: "open-questions.md", message: `${id} (${v.verdict}) isn't there: ${item.question.slice(0, 120)}` });
   }
   return problems;
 }
@@ -316,7 +281,7 @@ export function readingBlock(reading, compared, facts, reviewed, code) {
   }
   const over = Object.entries(reading).flatMap(([id, r]) => r.not_read.map((p) => `${id}/${p}`));
   if (over.length) out.push("", `**Not read, because the limit for one run was reached:** ${over.slice(0, 20).map((p) => `\`${p}\``).join(", ")}${over.length > 20 ? ` and ${over.length - 20} more` : ""}`);
-  if (compared) out.push("", `**Claims compared with the code and config:** ${compared.items}, of which ${compared.contradictions} ${compared.contradictions === 1 ? "is a contradiction" : "are contradictions"} and ${compared.unsure} couldn't be settled.${compared.dropped ? ` The script found ${compared.dropped} more possible ones that weren't compared.` : ""}`);
+  if (compared) out.push("", `**Possible contradictions compared with the code and config:** ${compared.items}. ${compared.contradictions} ${compared.contradictions === 1 ? "is" : "are"} real and ${compared.unsure} couldn't be settled.`);
   if (facts) out.push("", `**Facts noted while reading:** from ${facts.files} files. ${facts.leftOut ? `${facts.leftOut} of them ${facts.leftOut === 1 ? "is" : "are"} on no page, because a reader wouldn't look for what ${facts.leftOut === 1 ? "it says" : "they say"}.` : "All of them are cited on a page."}`);
   if (reviewed) out.push("", `**Second look:** ${reviewed} open questions and statements that had only a document behind them were put next to the code once more before the pages were accepted.`);
   out.push("<!-- /bigbang:reading -->");

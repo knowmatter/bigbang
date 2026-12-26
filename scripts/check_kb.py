@@ -55,7 +55,8 @@ source_ids = {s["id"] for s in man.get("sources", [])} | {"T0"}
 for rel in sorted(set(listed) ^ set(pages)):
     error("manifest and disk differ:", rel, "(in manifest only)" if rel in listed else "(on disk only)")
 
-cite = re.compile(r"\[([a-z0-9][a-z0-9_-]*|T0):([^\]\s]+)\]")
+# A path can hold brackets itself: [web:app/[...slug]/page.tsx#L3].
+cite = re.compile(r"\[([a-z0-9][a-z0-9_-]*|T0):((?:[^\[\]\s]|\[(?:[^\[\]\s]|\[[^\[\]\s]*\])*\])+)\]")
 for rel, path in sorted(pages.items()):
     text = open(path, encoding="utf-8").read()
     fm = frontmatter(text)

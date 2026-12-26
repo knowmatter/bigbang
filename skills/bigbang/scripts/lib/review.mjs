@@ -5,12 +5,13 @@
 // what the code has about the same names.
 import fs from "node:fs";
 import path from "node:path";
-import { isFile, readJson, sha256, writeJson } from "./util.mjs";
+import { CITED, escapeRe, isFile, readJson, sha256, sizeOf, withoutBrackets, writeJson } from "./util.mjs";
 import { classify, listFiles, readSourceFile, splitLines } from "./files.mjs";
 import { eachFile } from "./search.mjs";
 import { runDir } from "./packets.mjs";
 import { redactLines } from "./redact.mjs";
 import { citationsOf, normalWords, readQuestions } from "./verify.mjs";
+import { finder, isThin, nameOf, termsOf } from "./codemap.mjs";
 
 export const reviewFile = (dirs) => path.join(dirs.notes, "second-look.md");
 const idsFile = (dirs) => path.join(runDir(dirs), "second-look.json");
@@ -21,7 +22,7 @@ const DOCS = new Set(["docs", "changelog"]);
 const NO_PROOF = new Set(["docs", "changelog", "test", "boilerplate", "generated"]);
 const KIND_ORDER = { code: 0, config: 0, deploy: 0, ci: 0, model: 0, route: 0, entry: 0, build: 1, migration: 1, data: 2, "api-spec": 2 };
 
-const CITES = /((?:(?!\[(?:[a-z0-9][\w-]*|T0):[^\]\s])[^\n])+?)((?:\s*[,;]?\s*\[(?:[a-z0-9][\w-]*|T0):[^\]\n]+\](?!\())+)/g;
+const CITES = new RegExp(`((?:(?!\\[(?:[a-z0-9][\\w-]*|T0):[^\\]\\s])[^\\n])+?)((?:\\s*[,;]?\\s*\\[(?:[a-z0-9][\\w-]*|T0):${CITED}+\\](?!\\())+)`, "g");
 const NEVER_USEFUL = /(^|\/)(node_modules|vendor|dist|build|target|out|coverage|\.next|\.git)\/|\.(png|jpe?g|gif|webp|svg|ico|woff2?|ttf|map|lock)$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|go\.sum)$/i;
 const isComment = (line) => /^\s*(#(?!!|\w)|\/\/|\*|\/\*|<!--|--\s|;|"""|''')/.test(line);
 const flat = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
@@ -64,7 +65,7 @@ export function statementsOf(text) {
 
 /** Names worth looking up: what is in backticks, numbers, and words that look like a name. */
 export function namesIn(text) {
-  const plain = text.replace(/\]\([^)]*\)/g, "]").replace(/\[(?:[a-z0-9][\w-]*|T0):[^\]\n]*\]/g, " ");
+  const plain = text.replace(/\]\([^)]*\)/g, "]").replace(new RegExp(`\\[(?:[a-z0-9][\\w-]*|T0):${CITED}*\\]`, "g"), " ");
   const names = new Map();
   const add = (n) => { const f = flat(n); if (f.length >= 4 && f.length <= 60 && !names.has(f)) names.set(f, n.trim()); };
   for (const [, q] of plain.matchAll(/`([^`]+)`/g)) {
@@ -87,8 +88,9 @@ export function namesIn(text) {
  * - each statement that rests only on documents or comments and names something;
  * - each statement whose names and numbers aren't in the lines it cites.
  * Ids stay the same as long as the text does: a corrected statement is looked at again.
+ * opened: Set of "<id>:<path>" that the AI opened itself.
  */
-export function reviewItems({ pages, sources, t0, dirs }) {
+export function reviewItems({ pages, sources, t0, dirs, opened = new Set() }) {
   const lines = reader(sources, t0);
   const items = [];
   const questions = pages.has("open-questions.md") ? readQuestions(pages.get("open-questions.md").text) : {};
@@ -143,18 +145,32 @@ export function reviewItems({ pages, sources, t0, dirs }) {
   for (const i of items) {
     const why = settled.get(i.id);
     if (why === undefined) { open.push(i); continue; }
-    if (why.replace(/\[[^\]]*\]/g, "").trim().length < 10) open.push({ ...i, problem: "say why it stands, in words" });
+    if (withoutBrackets(why).trim().length < 10) open.push({ ...i, problem: "say why it stands, in words" });
     else if (["contradiction", "unknown"].includes(i.type) && !citationsOf(why).length) open.push({ ...i, problem: "cite the place you looked at" });
+    else if (i.type === "unknown") {
+      const shown = saved.shown?.[i.id];
+      if (!shown) open.push({ ...i, problem: "read the parts below first" });
+      else if (shown.length && !citationsOf(why).some((c) => shown.includes(`${c.id}:${c.path}`) || opened.has(`${c.id}:${c.path}`))) open.push({ ...i, problem: "cite one of the parts below, or a file you opened for it" });
+    }
   }
   return { items, open, looked: Object.keys(saved.ids).length };
+}
+
+/** Write down which parts were handed out for an unknown, so that its line can be held against them. */
+export function rememberShown(dirs, items) {
+  const saved = readJson(idsFile(dirs), { ids: {} });
+  saved.shown ??= {};
+  for (const i of items) if (i.type === "unknown") saved.shown[i.id] = [...new Set((i.passages ?? []).map((x) => x.file))];
+  writeJson(idsFile(dirs), saved);
 }
 
 /**
  * What the code and config have about the names in each item, best lines first. Adds
  * i.found: [{at, text}], i.nowhere and i.only: names found in no file, or only where they
- * are cited, and i.unread: files with such a name that are never read.
+ * are cited, i.unread: files with such a name that are never read, and for an unknown
+ * i.passages: the parts of the code most likely to answer it.
  */
-export function addEvidence({ items, sources, t0 }) {
+export function addEvidence({ items, sources, t0, map }) {
   const lines = reader(sources, t0);
   const wanted = new Map();
   for (const i of items) {
@@ -167,7 +183,8 @@ export function addEvidence({ items, sources, t0 }) {
     }
     i.names = names;
     i.words = new Set(normalWords(i.said).split(" ").filter((w) => w.length > 3));
-    for (const f of names.keys()) if (!wanted.has(f)) wanted.set(f, { files: 0, hits: [] });
+    i.called = i.type === "unknown" && map ? definedIn(i.cites, map) : new Set();
+    for (const f of [...names.keys(), ...[...i.called].map(flat)]) if (!wanted.has(f)) wanted.set(f, { files: 0, hits: [] });
   }
   const unread = sources.flatMap((s) => {
     const l = listFiles(s, t0);
@@ -189,6 +206,7 @@ export function addEvidence({ items, sources, t0 }) {
       for (const f of got) if (wanted.get(f).hits.length < 400) wanted.get(f).hits.push({ id: source.id, file, kind, n: n + 1, l, got });
     });
   }
+  let search;
   for (const i of items) {
     const near = (h) => i.cites.some((c) => c.id === h.id && c.path === h.file && c.from && h.n >= c.from - 3 && h.n <= c.to + 12);
     const best = new Map();
@@ -208,12 +226,122 @@ export function addEvidence({ items, sources, t0 }) {
     const ranked = [...best.values()].sort((a, b) => b.score - a.score || (a.at < b.at ? -1 : 1))
       .map((h) => { const n = per.get(h.file) ?? 0; per.set(h.file, n + 1); return { ...h, n }; });
     i.found = [...ranked.filter((h) => h.n === 0), ...ranked.filter((h) => h.n === 1)].slice(0, max);
+    if (i.type === "unknown" && map) i.passages = passagesFor({ item: i, map, search: (search ??= finder(map)), hits: ranked.filter((h) => h.n === 0).map((h) => h.file), callers: callersOf(i, wanted), lines });
     // Words someone searched for are no names: that they are nowhere says nothing.
     const real = [...i.names].filter(([f]) => !i.searched?.has(f));
     i.nowhere = real.filter(([f]) => wanted.get(f).files === 0).map(([, n]) => n);
     i.only = real.filter(([f]) => { const w = wanted.get(f); return w.files > 0 && w.hits.length > 0 && w.hits.length < 400 && w.hits.every(near); }).map(([, n]) => n);
     i.unread = unread.filter((u) => [...i.names.keys(), ...(i.type === "unknown" ? i.words : [])].some((f) => f.length > 5 && u.name.includes(f))).slice(0, 4).map((u) => u.at);
   }
+}
+
+/** The functions and classes that an item cites. What they lead to is often decided where they are used. */
+function definedIn(cites, map) {
+  const out = new Set();
+  for (const c of cites) {
+    const names = c.from ? (map.files.find((f) => f.id === c.id && f.path === c.path)?.names ?? []).map((n) => [nameOf(n), +n.match(/\d+$/)[0]]).sort((a, b) => a[1] - b[1]) : [];
+    const around = names.filter(([, at]) => at <= c.from).pop();
+    for (const [n] of [...(around ? [around] : []), ...names.filter(([, at]) => at > c.from && at <= c.to)]) if (flat(n).length > 4) out.add(n);
+  }
+  return out;
+}
+
+/** Files that use a cited function, the rarest name first. A name used everywhere leads nowhere. */
+function callersOf(item, wanted) {
+  const own = new Set(item.cites.map((c) => `${c.id}:${c.path}`));
+  const out = new Map();
+  for (const name of item.called) {
+    const files = new Set(wanted.get(flat(name)).hits.filter((h) => new RegExp(`(?<![\\w$])${escapeRe(name)}(?![\\w$])`).test(h.l) && !IMPORT.test(h.l)).map((h) => `${h.id}:${h.file}`).filter((f) => !own.has(f)));
+    if (files.size <= 12) for (const f of files) out.set(f, Math.max(out.get(f) ?? 0, 1 / files.size));
+  }
+  return [...out].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([f]) => f);
+}
+
+const IMPORT = /^\s*(?:import\b|from\s+\S+\s+import\b|export\s+(?:\*|\{[^}]*\})\s+from\b|using\s+[\w.]+;|use\s+[\w:]+|#include\b|package\s)/;
+/** For each line: does it only bring in names from another file? */
+function importLines(rows) {
+  let open = false;
+  return rows.map((l) => {
+    if (open) { if (/^\s*[)}]/.test(l)) open = false; return true; }
+    if (!IMPORT.test(l)) return false;
+    open = /[({]\s*$/.test(l) || (/[({]/.test(l) && !/[)}]/.test(l));
+    return true;
+  });
+}
+
+// "return" on a line of code says nothing about a question on returns; returnParcel does.
+const KEYWORD = /(?<![\w$.])(?:return|if|else|case|switch|default|break|continue|new|class|function|const|let|var|def|func|fun|type|interface|enum|export|import|public|private|protected|static|final|async|await|try|catch|except|finally|throw|throws|raise|null|nil|none|true|false|string|number|boolean|int|void|self|end|do|select|from|where|with|pass|yield)(?![\w$])/gi;
+// Many short parts find the right file more often than a few long ones.
+const PASSAGE_FILES = 10;
+const PASSAGE_LINES = 12;
+/** A second part of the best files: the answer is often further down than the first match. */
+const TWICE = 3;
+
+/**
+ * An AI that is told to open a file can open it without reading it. So the script picks the
+ * places itself: files found by the names in the item and by its words on the code map, and
+ * in each file the lines that have the most of those words close together.
+ */
+function passagesFor({ item, map, search, hits, callers, lines }) {
+  const said = item.said.replace(/Who (?:could|can) answer:.*$/i, "");
+  const text = withoutBrackets(said);
+  const question = said.match(/\*\*(.+?)\*\*/)?.[1] ?? "";
+  const searched = said.match(/Searched(?: for)?:([^\n]*)/i)?.[1] ?? "";
+  const byId = new Map(map.files.map((f) => [`${f.id}:${f.path}`, f]));
+  const onMap = (words) => search.find(words).map((x) => `${x.f.id}:${x.f.path}`);
+  const score = new Map();
+  // None of these searches is right every time. What several find comes first.
+  for (const list of [hits, callers, onMap(question), onMap(searched), onMap(text)]) {
+    list.slice(0, 30).forEach((file, n) => {
+      const f = byId.get(file);
+      if (!f || NO_PROOF.has(f.kind)) return;
+      score.set(file, (score.get(file) ?? 0) + (isThin(f) ? 0.4 : 1) / (4 + n));
+    });
+  }
+  const words = new Set(termsOf(text));
+  const asked = new Set(termsOf(question));
+  const names = [...item.names.keys(), ...[...item.called].map(flat)];
+  const out = [];
+  const files = [...score].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, PASSAGE_FILES);
+  files.forEach(([file], rank) => {
+    const f = byId.get(file);
+    const rows = lines(f.id, f.path);
+    if (!rows?.length) return;
+    // What stands next to a citation doesn't need to be shown twice.
+    const taken = item.cites.filter((c) => c.id === f.id && c.path === f.path && c.from).map((c) => [c.from - 3, c.to + 8]);
+    const imports = importLines(rows);
+    const has = rows.map((l, n) => {
+      if (l.length > 1000 || !l.trim() || imports[n]) return null;
+      const low = flat(l);
+      const found = new Map();
+      for (const t of termsOf(l.replace(KEYWORD, " "))) if (words.has(t)) found.set(t, search.weight(t) * (asked.has(t) ? 1.5 : 1));
+      for (const x of names) if (low.includes(x)) found.set(`=${x}`, 6);
+      return found.size ? found : null;
+    });
+    const used = new Set();
+    for (let part = 0; part < (rank < TWICE ? 2 : 1); part++) {
+      let best = null;
+      for (let from = 1; from <= rows.length; from += 3) {
+        const to = Math.min(rows.length, from + PASSAGE_LINES - 1);
+        if (taken.some(([a, b]) => from <= b && to >= a)) continue;
+        const got = new Map();
+        let logic = 0;
+        for (let n = from; n <= to; n++) {
+          for (const [t, w] of has[n - 1] ?? []) got.set(t, used.has(t) ? w / 3 : w);
+          if (/\b(if|throw|return|catch|case|raise|except)\b|=>|\?\?|\|\|/.test(rows[n - 1]) && !isComment(rows[n - 1])) logic++;
+        }
+        const sum = [...got.values()].reduce((a, b) => a + b, 0) + Math.min(logic, 10) * 0.2;
+        if (got.size && (!best || sum > best.sum)) best = { from, to, sum, got };
+      }
+      if (!best) break;
+      // Room below the first match rather than above it: what happens then stands further down.
+      while (!has[best.from - 1] && !has[best.from] && !has[best.from + 1] && best.to < rows.length && !taken.some(([a, b]) => best.to + 1 >= a && best.from + 1 <= b)) { best.from++; best.to++; }
+      out.push({ file, id: f.id, path: f.path, from: best.from, to: best.to });
+      taken.push([best.from, best.to]);
+      for (const t of best.got.keys()) used.add(t);
+    }
+  });
+  return out;
 }
 
 /** The lines a citation names, with some of what is around them for an open question. */
@@ -229,8 +357,8 @@ function cited(c, lines, wide, redact) {
   return rows.map((n) => `    ${n}\t${text[n - 1].trim().slice(0, 180)}`);
 }
 
-/** Print-ready blocks, one per item. */
-export function formatReview({ items, sources, t0 }) {
+/** One block of text per item. Parts that would make a block larger than `max` bytes are left out, the least likely first. */
+export function formatReview({ items, sources, t0, max = Infinity }) {
   const redact = t0.safety?.redact_secrets !== false;
   const lines = reader(sources, t0);
   let before = "";
@@ -244,6 +372,16 @@ export function formatReview({ items, sources, t0 }) {
     else for (const c of i.cites.slice(0, wide ? 4 : 2)) out.push(`  ${c.raw}`, ...cited(c, lines, wide, redact));
     before = places;
     if (i.found?.length) out.push("  In code and config:", ...(redact ? redactLines(i.found.map((h) => h.text)) : i.found.map((h) => h.text)).map((t, n) => `    [${i.found[n].at}] ${t}`));
+    let used = sizeOf(out.join("\n")) + 1200;
+    const fits = (i.passages ?? []).map((x) => {
+      const l = lines(x.id, x.path);
+      const rows = (redact ? redactLines(l) : l).slice(x.from - 1, x.to).map((t, n) => [x.from + n, t.replace(/\t/g, "  ").trimEnd().slice(0, 170)]).filter(([, t]) => t.trim());
+      const block = [`  [${x.file}#L${x.from}-L${x.to}]`, ...rows.map(([n, t]) => `    ${n}\t${t}`)].join("\n");
+      used += sizeOf(block) + 1;
+      return used <= max ? { x, block } : null;
+    }).filter(Boolean);
+    if (i.passages) i.passages = fits.map((f) => f.x);
+    if (fits.length) out.push("  Parts of the code most likely to answer it:", ...fits.map((f) => f.block));
     if (i.only?.length) out.push(`  Only where it is cited, nowhere else in code or config: ${i.only.slice(0, 4).map((n) => `"${n}"`).join(", ")}`);
     if (i.unread?.length) out.push(`  Never read, so not searched: ${i.unread.join(", ")}`);
     if (i.nowhere?.length) out.push(`  Nowhere in code or config: ${i.nowhere.slice(0, 6).map((n) => `"${n}"`).join(", ")}`);

@@ -56,6 +56,16 @@ export const writeJson = (file, value) => writeText(file, JSON.stringify(value, 
 
 export const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
+// A path can hold brackets itself: [web:app/[...slug]/page.tsx#L3], or [web:app/[[...slug]]/page.tsx].
+const PLAIN = "[^\\[\\]\\n]";
+/** Source of a regular expression: one character inside a citation, or one bracketed part. */
+export const CITED = `(?:${PLAIN}|\\[(?:${PLAIN}|\\[${PLAIN}*\\])*\\])`;
+/** Source of a regular expression for a citation of a file. Groups: source id, path with lines. */
+export const CITATION = `\\[([a-z0-9][a-z0-9_-]*):(${CITED}+)\\]`;
+const BRACKETS = new RegExp(`\\[${CITED}*\\]`, "g");
+/** A text without its citations and anything else in brackets. */
+export const withoutBrackets = (text) => text.replace(BRACKETS, " ");
+
 export const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
@@ -65,6 +75,7 @@ export const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  */
 export function glob(pattern, { anyDepth = false } = {}) {
   let p = pattern.trim().replace(/^\.\//, "").replace(/\/+$/, "");
+  const whole = p.replace(/^\//, "").toLowerCase();
   if (p.startsWith("/")) p = p.slice(1);
   else if (anyDepth && !p.includes("/")) p = `**/${p}`;
   let re = "";
@@ -88,5 +99,7 @@ export function glob(pattern, { anyDepth = false } = {}) {
   }
   re += ")".repeat(braces);
   const compiled = new RegExp(`^(?:${re})(?:/.*)?$`, "i");
-  return (file) => compiled.test(file);
+  if (!whole.includes("[")) return (file) => compiled.test(file);
+  // app/[id] can also be the name of a folder.
+  return (file) => compiled.test(file) || file.toLowerCase() === whole || file.toLowerCase().startsWith(`${whole}/`);
 }

@@ -1,5 +1,6 @@
 // Turning an answer's citation tokens into chips, and naming what the agent did.
 import type { CitationDto } from "../../../src/shared/api.js";
+import { CITED_PATH } from "../../../src/shared/citation.js";
 
 /** A citation as the chip shows it. While the answer streams, it isn't checked yet. */
 export type ChipCitation = CitationDto | { raw: string; kind: "kb" | "src"; pending: true };
@@ -7,7 +8,7 @@ export type ChipCitation = CitationDto | { raw: string; kind: "kb" | "src"; pend
 export const CITE_HREF = "#cite-";
 
 // The prefixed forms, recognisable before the server has checked anything.
-const PREFIXED = /\[(?:kb|src):[^\]\s]+\]/g;
+const PREFIXED = new RegExp(`\\[(?:kb|src):${CITED_PATH}(?:#[^\\]\\s]*)?\\]`, "g");
 
 /**
  * Replaces each citation token in the answer (outside fenced code) with a

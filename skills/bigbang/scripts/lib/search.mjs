@@ -106,7 +106,7 @@ export function formatSearch({ q, words, counts, files }, redact, maxLines = 40)
 
 /** Read `<id>:<path>[#La[-Lb]]`. Records it and returns numbered, redacted lines. */
 export function openFile({ ref, sources, t0, dirs, max }) {
-  const m = ref.trim().replace(/^\[|\]$/g, "").match(/^([a-z0-9][a-z0-9_-]*):(.+?)(?:#L(\d+)(?:-L?(\d+))?)?$/);
+  const m = ref.trim().replace(/^\[([\s\S]*)\]$/, "$1").match(/^([a-z0-9][a-z0-9_-]*):(.+?)(?:#L(\d+)(?:-L?(\d+))?)?$/);
   if (!m) throw new UserError(`"${ref}" isn't a file reference. Write <source id>:<path>, or <source id>:<path>#L10-L80`);
   const source = sources.find((s) => s.id === m[1]);
   if (!source) throw new UserError(`no source "${m[1]}". Sources: ${sources.map((s) => s.id).join(", ")}`);

@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { UserError, glob, isDir, isFile, readJson, sha256, toPosix } from "./util.mjs";
+import { glob, isFile, readJson, sha256, toPosix } from "./util.mjs";
 import { kindOf, listSources } from "./t0.mjs";
 
 // Never read, in any source. The same list is explained in references/safety.md.

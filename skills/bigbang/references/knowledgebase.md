@@ -173,7 +173,7 @@ Fix every failure before going on. A KB whose citations don't hold up is worse t
 - Publishes: the packages and images it produces
 - Where it runs and how to observe it: a table per environment (and site) of hosts, cluster or namespace | how it is deployed | gateway route | log identifiers (index, source, service name) | dashboards and alerts. Name the live system for each (by its T0 id) and its link for that environment when the T0 has one. This is what lets the assistant go from a question to the right log search or host. When many components are deployed the same way (typical in a monorepo), don't repeat the table: link to the deployment inventory in `infrastructure.md` and keep only what is specific to this component, such as its log identifiers.
 - Notes and gotchas: from T0 `notes`, READMEs and TODOs that matter
-- **Where the code is:** `<bb> check` adds this section, between `<!-- bigbang:code -->` markers: the component's folders, how much of each was read, and the main names in them. Don't write or change it.
+- **Where the code is:** `<bb> check` adds this section, between `<!-- bigbang:code -->` markers: the component's folders, how much of each was read, and the main names in them. Code that belongs to no component page, such as shared packages, gets the same table on `architecture.md`. Don't write or change these tables.
 
 **apis/\<name\>.md**
 - Overview: style (REST, GraphQL, gRPC, events), base URL/path, version, auth
@@ -278,9 +278,9 @@ What the team should settle or write down. Start with a sentence for non-technic
 3. **The operations wiki** couldn't be reached: its MCP server isn't connected.
 ```
 
-- **Contradictions:** two places in the sources disagree. Cite both sides, say which one the code or config supports, and what needs fixing. Every claim with the verdict `contradiction` is here, and nothing else: for one you find while writing, first add a verdict to `.bigbang/notes/compare.md` as `X1: contradiction [place] [place] <why both can't be true>`.
+- **Contradictions:** two places in the sources disagree. Cite both sides, say which one the code or config supports, and what needs fixing. Every conflict with the verdict `contradiction` is here. One you find while writing belongs here too.
 - **Not a contradiction:** two programs or environments with their own settings, an old and a new way that both still work, or a detail that one place leaves out. If it matters, it belongs on the page of that component.
-- **Unknown:** something a reader needs, that someone in the team could answer, and that no source answers. **Search first, in at least two ways, and open the code that uses it.** Documents are often silent where the code isn't. End the item with `Searched: "…", "…"`, the words exactly as you searched them. Claims with the verdict `unsure` belong here too. If the search finds the answer, it isn't a question: put the answer on its page.
+- **Unknown:** something a reader needs, that someone in the team could answer, and that no source answers. **Search first, in at least two ways, and open the code that uses it.** Documents are often silent where the code isn't. End the item with `Searched: "…", "…"`, the words exactly as you searched them. Conflicts with the verdict `unsure` belong here too. If the search finds the answer, it isn't a question: put the answer on its page.
 - **Not read:** sources that failed, and material left out that could matter, such as files over the reading limit.
 - Name who could answer, if the owners are known.
 - **Not here:** what is missing from bigbang's own setup, such as "the T0 has no environments": say that in the report. And questions nobody in the team would ask, such as whether a version is the newest one.
