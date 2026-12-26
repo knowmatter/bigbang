@@ -1,20 +1,23 @@
 # From changes to pages
 
-Turn the change set into a list of pages to update, add and delete. The aim is to rewrite as few pages as possible and still leave the knowledge base true.
+Which pages to update, add and delete. The aim is to rewrite as few pages as possible and still leave the knowledge base true.
 
-## 1. Pages that cite a changed file
+## 1. Changed files
 
-For every modified, deleted or renamed file, find the pages in `.bigbang/provenance.json` that cite it:
-- an entry with the same `source` and `path`; or
-- an entry citing a folder that contains the file.
+**In Git sources and local folders, `<bb> changes` works this out:**
+- every page that cites changed lines, a file that is gone, or a folder whose contents changed;
+- files that explain the system (docs, specs, build, pipelines, deployment, config, start files), for the pages about them, cited or not;
+- new code, for the page of its component. Changed code that no page cites is only named.
 
-Mark each such page **update**, with the reason "cites `<source>:<path>`".
+Changes in tests and generated files count only when a page cites them.
 
-## 2. New files nobody cites yet
+**For wiki pages and other sources you compare yourself,** find the pages in `.bigbang/provenance.json` that cite a changed or deleted file.
 
-Added files aren't in provenance yet. Classify each one with the survey checklist in `<bigbang>/references/sources.md`, and mark the pages it belongs to.
+## 2. New files: which pages they belong to
 
-"The component page" below means the page of the component whose folder contains the file: the manifest's `component.source` and `component.path` say which folder each component page covers. In a monorepo that is one of several pages, not one per source.
+`<bb> next` hands a new file to the pages it most likely belongs to. This table helps you decide whether other pages need it too, or a **new** page.
+
+"The component page" means the page of the component whose folder contains the file: the manifest's `component.source` and `component.path` say which folder each component page covers. In a monorepo that is one of several pages, not one per source.
 
 | New file looks like | Pages |
 |---|---|
@@ -52,7 +55,7 @@ Ignore files that only change formatting, lock files, or generated output.
 
 ## 3. Sources changed as a whole
 
-For URL, MCP (other than wiki spaces read by page tree, which give file lists), package and command sources, and for git sources whose old commit couldn't be fetched: mark **update** for every page whose frontmatter `sources` list contains the source id.
+For URL, MCP (other than wiki spaces read by page tree, which give file lists), package and command sources: mark **update** for every page whose frontmatter `sources` list contains the source id.
 
 ## 4. Changes to the T0
 
@@ -85,7 +88,7 @@ Summary pages draw on the others. Update them only when their inputs really chan
 | `platforms.md` | A shared source changed in a part this project uses; a shared source added or removed; a component starts or stops using a shared library. |
 | `glossary.md` | Updated pages introduce new domain terms or technical terms that need explaining. Or the T0 glossary changed. |
 | `open-questions.md` | Always re-check the questions whose sources changed: remove answered ones, add new gaps and contradictions, in the three sections described in `knowledgebase.md`. |
-| `sources.md` | Always: new revisions, statuses, failures. |
+| `sources.md` | Always: statuses and failures. `<bb> next` puts in the new Git revisions. |
 | `changelog.md` | Always, when anything changed: one new entry at the top. |
 
 ## 6. Project skill
@@ -104,4 +107,4 @@ When `knowledgebase.html` is true, rebuild the HTML for every page written, adde
 ## 8. Sanity check before planning
 
 - **Large change:** if more than 60% of pages are marked, recommend a fresh `/bigbang` in the plan. More than half the sources changed counts too. The user decides; unattended runs never rebang.
-- **Empty update list:** if nothing is marked but the change set isn't empty (every change was excluded or cosmetic), only update `sources.md`, the state, and a short changelog entry, e.g. "No changes affecting the knowledge base." Or skip the entry if nothing user-visible happened.
+- **Empty update list:** if something changed but no page is marked, only write `sources.md`, the state, and a short changelog entry, e.g. "No changes affecting the knowledge base." Or skip the entry if nothing user-visible happened.

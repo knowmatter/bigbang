@@ -89,6 +89,10 @@ Each run shows something that could be better for that one project. We don't add
 ## gravity
 
 - **It changes only what a change affects.** A small update can be reviewed like any other pull request, and links to pages keep working.
+- **The script finds the changes, the AI judges them.** Which lines moved, which pages cite a changed line and which revision was read last have one right answer. Before, the AI worked that out, and nothing noticed when it missed a page.
+- **Line numbers that only moved are corrected by code.** Adding one import at the top of a file makes every citation of that file wrong, and the check still passes, because the lines exist. We tried it on a real project, with two versions that differ in 616 files: of 914 citations, 201 had only moved, and all 201 pointed to the same text again afterwards.
+- **When the script can't tell, it says so.** It doesn't guess which of forty new lines replaced an old one: the citation is marked as gone, and the AI has to find the place.
+- **Every affected page ends in a change or a written reason.** Otherwise "nothing to do" and "forgotten" look the same.
 - **It never overwrites what people wrote.** Human notes stay, and pages edited by hand are noticed by their hash.
 - **It never creates scheduled jobs.** It prints one for you to set up, because a job that runs on its own belongs to you.
 - **It writes the revisions last.** An interrupted update then still knows what the last complete state was.

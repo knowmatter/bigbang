@@ -434,17 +434,20 @@ Written last, after the pages. Leave `hash` out: `<bb> check` fills it in. The f
                          file with its names, routes and tables, and
                          whether it was read. A first line says what
                          it covers                                      committed
-  inventory/<id>.json    file list with hashes, for local sources
-                         that are not in a git work tree, and the page
-                         list of wiki spaces read by page tree          committed
+  inventory/<id>.json    file list with hashes, for local folders
+                         outside Git or with uncommitted changes, and
+                         the page list of wiki spaces read by page tree committed
+  update.json            the work list of a /gravity run; only there
+                         while the run is going on                      committed
   .gitignore             contains: cache/ and notes/
   cache/                 clones and snapshots, only when the project
                          is not in a hub and BIGBANG_CACHE is not set   not committed
   notes/                 working notes: per source, the verdicts
                          (compare.md), the page plan (page-plan.md), facts
                          left out on purpose (left-out.md), why statements
-                         stand (second-look.md), and the script's own
-                         progress and logs in run/                      not committed
+                         stand (second-look.md), why pages are still right
+                         after a change (still-right.md), and the script's
+                         own progress and logs in run/                  not committed
 ```
 
 In a hub, clones and snapshots go into the shared `<hub>/.bigbang-cache/` instead, or wherever `BIGBANG_CACHE` points ("Where fetched material goes" in `sources.md`).
@@ -455,7 +458,7 @@ The committed files are all `/gravity` needs. Anyone who checks out the project 
 
 **code-map.jsonl** is written by `<bb> finish`, without AI. universe searches it to find code that no page describes, and then opens the file. The project skill does so when the source isn't on the machine. It says where something is, never what it does. Never write or edit it.
 
-**inventory/\<id\>.json.** Every file of the source after the excludes, read or not, with its hash:
+**inventory/\<id\>.json** is written by `<bb> finish`, for local folders outside Git and for repositories with uncommitted changes. Every file of the source after the excludes, read or not, with its hash:
 
 ```json
 {
@@ -468,7 +471,7 @@ The committed files are all `/gravity` needs. Anyone who checks out the project 
 }
 ```
 
-**For a wiki space read by page tree,** the inventory lists every page in the tree after `include`/`exclude`, read or not, so `/gravity` can tell new pages from known skipped ones:
+**For a wiki space read by page tree,** you write the inventory. It lists every page in the tree after `include`/`exclude`, read or not, so `/gravity` can tell new pages from known skipped ones:
 
 ```json
 {
@@ -482,6 +485,8 @@ The committed files are all `/gravity` needs. Anyone who checks out the project 
 ```
 
 Git sources don't need one: `/gravity` uses `git diff` between revisions.
+
+**update.json** is written by `<bb> next` when a `/gravity` run begins, and deleted by `<bb> finish`: the affected pages with their changes, and which pages were edited by hand. By then the line numbers on the pages are corrected already. The two belong together, so commit them together if a run is interrupted, and never delete it.
 
 ## .bigbang/state.json
 
@@ -557,7 +562,7 @@ Git sources don't need one: `/gravity` uses `git diff` between revisions.
   - `package`;
   - `command`;
   - `inner`.
-- **`revision`** depends on the kind:
+- **`revision`** depends on the kind. During a `/gravity` run, never change it for `git`, `local-git`, `local` and `inner` sources: the script compares with it, and `<bb> finish` records the new one.
   - `git`: the commit SHA;
   - `local-git`: the commit SHA, with `-dirty` added when there were uncommitted changes;
   - all other kinds: `sha256:` plus a content hash.
@@ -584,11 +589,11 @@ Git sources don't need one: `/gravity` uses `git diff` between revisions.
 - **`install.path`** is relative to `<root>` (the T0's folder), e.g. `../../.claude/skills/sample`, or absolute when no relative path exists. It is `null` if not installed.
 - **`history`** gets one entry per completed run, oldest first. `pages` is the number of pages written or changed in that run.
 
-**Write the revisions last during gravity.** During a `/gravity` run, source revisions, `t0_hash`, `T0.last.yaml`, inventories and provenance are updated only in its final step, just before `<bb> finish`. An interrupted gravity run therefore leaves the last completed state in place, and running it again is always safe.
+**Write the revisions last during gravity.** During a `/gravity` run, source revisions, `t0_hash`, `T0.last.yaml`, inventories and provenance are updated only at the very end, most of them by `<bb> finish`. An interrupted gravity run therefore leaves the last completed state in place, and running it again is always safe.
 
 ## .bigbang/provenance.json
 
-For each KB page: the source files it cites, with each file's hash at the time of the run. `/gravity` uses this to find which pages a change affects.
+For each KB page: the source files it cites, with each file's hash at the time of the run. Written by `<bb> finish`. `/gravity` uses the hashes where Git can't tell what changed.
 
 ```json
 {
@@ -599,7 +604,7 @@ For each KB page: the source files it cites, with each file's hash at the time o
 }
 ```
 
-**How to build it:**
+**Without the script:**
 - Collect the cited `source:path` pairs from each page.
 - Hash each file once. Use the same tool as the content hash in `sources.md`.
 - For MCP, URL, command and package sources, use the snapshot file's path inside the source's cache folder (e.g. `Payments/Architecture/Overview.md`) as the path.

@@ -54,7 +54,9 @@ In `--check`, report added and removed repos by name, e.g. "parcel: 2 new repos 
 
 ## Sources
 
-Apply the source's `include`/`exclude`, `safety.exclude` and the built-in excludes (`<bigbang>/references/safety.md`) to every file list below. Changes to excluded files don't count.
+**For `git`, `local-git`, `local` and `inner` sources, `<bb> changes` does the comparison,** once you have fetched the clones it names. It applies the excludes, recognizes renamed files and follows the cited lines. For the other kinds, and for `--check`, use the rules below.
+
+Apply the source's `include`/`exclude`, `safety.exclude` and the built-in excludes (`<bigbang>/references/safety.md`) to every file list. Changes to excluded files don't count.
 
 With `--only <id>`, check only that source, plus sources that refer to it through `<id>:<path>`. When `<id>` is a collection, check its listing and all its repos.
 
@@ -68,43 +70,26 @@ A shared library matters to this project only at the versions the project uses. 
    - **Unused, now used** (a repo added the dependency): acquire and read it as bigbang does. Its pages are added.
    - **Used, now unused:** remove its section from `platforms.md`, list it under "Available but not used", and drop its mentions on component pages.
    - **A repo's version changed:** update the version table on `platforms.md` and the component page.
-   - **The newest version in use changed** (e.g. 2.3.1 → 2.4.0): read the library at the new tag. The change list is `git diff --name-status <old tag> <new tag>` in its clone, so impact works as for any git source.
+   - **The newest version in use changed** (e.g. 2.3.1 → 2.4.0): check out the new tag in its clone. `<bb> changes` then compares the two versions.
    - **The newest version in use is unchanged:** new commits on the library's default branch don't concern this project; ignore them. Only a source with an explicit `ref` is checked like a normal git source.
 3. **Check for a newer release** (`git ls-remote --tags`, or the registry) and update `latest`. A new release alone doesn't rewrite pages. It is noted on `platforms.md`, and in `--check` output as information, e.g. "security-lib 2.5.0 released; this project uses 2.4.0".
 
 ### `git` (remote repository)
 
-1. **Cheap check:** `git ls-remote <from> <ref>`, or `HEAD` without a ref. The same SHA as the recorded `revision` means unchanged; stop here for this source. This is all `--check` does: report "new commits", without a count.
-2. **Get the new revision:**
-   - find the clone: the source's `cache` folder from `state.json`, under the cache root (`BIGBANG_CACHE`, else `<hub>/.bigbang-cache/`, else `<root>/.bigbang/cache/`; see "Where fetched material goes" in `<bigbang>/references/sources.md`);
-   - if it exists: `git -C <clone> fetch --depth 1 origin <ref>`, then check it out. It may be shared with other projects and sit at another commit: that's fine, since everything below works by SHA;
-   - otherwise, clone it as bigbang does.
-3. **Get the old revision for the diff:** `git -C <clone> fetch --depth 1 origin <old-sha>`. GitHub, GitLab and Bitbucket allow fetching a reachable commit by SHA.
-4. **List the changes:** `git -C <clone> diff --name-status <old-sha> <new-sha>`, which gives A/M/D/R lines. Treat a rename (R) as a delete plus an add.
-5. **Fallback:** if the old commit can't be fetched (history rewritten, force-pushed, server refuses), treat the source as changed as a whole. Compare every file cited in `provenance.json` by hash, and re-survey the source for new material.
+- **For `--check`:** `git ls-remote <from> <ref>`, or `HEAD` without a ref. The same SHA as the recorded `revision` means unchanged. Otherwise report "new commits", without a count.
+- **To update:** `<bb> changes` prints the commands. The clone is the source's `cache` folder from `state.json`, under the cache root ("Where fetched material goes" in `<bigbang>/references/sources.md`). It may be shared with other projects and sit at another commit: that's fine. If it isn't there, clone it again as bigbang does.
+- **The old commit** is needed to follow lines. When it isn't in the clone, `<bb> changes` says how to fetch it. If the server refuses (history rewritten, force-pushed), go on without it: the script then compares whole files, and hands you every citation of a changed file.
 
-### `local-git` (a local folder inside a git work tree)
+### `local-git` (a local folder inside a git work tree), `local`, `inner`
 
-1. **Current revision:** `git -C <path> rev-parse HEAD`, plus `-dirty` if `git -C <path> status --porcelain` is non-empty.
-2. **If the recorded revision is the same and neither is dirty,** the source is unchanged.
-3. **Otherwise, list the changes:**
-   - `git -C <path> diff --name-status <old-sha>` compares the working tree, including uncommitted changes, against the old commit;
-   - add untracked files from `git -C <path> ls-files --others --exclude-standard` as added.
-4. **If the recorded revision ended in `-dirty`,** the uncommitted state at the last run isn't in git. Also compare every file cited in `provenance.json` by hash.
-5. **For `--check`:** `git -C <path> rev-list --count <old-sha>..HEAD` gives "N commits behind". Add "+ uncommitted changes" when dirty.
+- **For `--check`:** `git -C <path> rev-list --count <old-sha>..HEAD` gives "N commits behind". Add "+ uncommitted changes" when `git -C <path> status --porcelain` isn't empty. For a folder outside Git, `<bb> changes` tells.
+- **To update:** nothing to fetch. Uncommitted changes and new files count too. In a folder outside Git the script knows *that* a file changed, not which lines, so it hands you every citation of it.
 
-### `local` (a local path not in git)
+### Without the script
 
-Walk the files, hash each one, and compare with `.bigbang/inventory/<id>.json`:
-- a file not in the inventory is **added**;
-- a file with a different hash is **modified**;
-- a file in the inventory but gone is **deleted**.
-
-If the inventory is missing, compare the cited files from `provenance.json` and treat the source as changed as a whole.
-
-### `inner` (`<id>:<path>`)
-
-It changed if the parent source's change list includes paths under `<path>`, and its change list is that subset. Check the parent first.
+- **Git:** fetch the old commit too (`git fetch --depth 1 origin <old-sha>`), then `git diff --name-status <old-sha> <new-sha>`. For a local folder, `git diff --name-status <old-sha>` plus the untracked files.
+- **Other folders:** hash each file and compare with `.bigbang/inventory/<id>.json`, or with the cited files in `.bigbang/provenance.json`.
+- **Line numbers:** for every citation of a changed file, look at the old and the new lines, and correct the numbers.
 
 ### `url`
 
@@ -132,20 +117,6 @@ Look up the metadata again: latest versions, release dates, description. A diffe
 
 Run it again, following `safety.commands`. In `--check` mode, run it only if `safety.commands` is `allow`; otherwise report "not checked". A different hash of the output means **changed as a whole**.
 
-## The change set
-
-Collect the results in `.bigbang/notes/changes.json`. It is working data, not committed:
-
-```json
-{
-  "t0": { "changed": true, "sources_added": ["partner-api"], "sources_removed": [], "keys": ["project.description"] },
-  "collections": { "shop": { "added": ["label-api"], "removed": ["old-poc"], "renamed": {}, "listed": true } },
-  "sources": {
-    "catalog-api": { "old": "a1b2c3d", "new": "e4f5a6b", "added": ["db/migrations/V4__refunds.sql"], "modified": ["src/routes/books.ts"], "deleted": [], "whole": false },
-    "wiki": { "old": "sha256:…", "new": "sha256:…", "whole": true },
-    "dashboards": { "status": "not checked", "reason": "MCP server 'grafana' not connected" }
-  }
-}
-```
+## Sources that fail
 
 **A source that fails to read is not a change.** Keep its pages as they are, and record the failure in `sources.md` and the report.

@@ -12,7 +12,7 @@ import { REQUIRED_PAGES, citationsOf, covers, normalWords } from "./verify.mjs";
 
 export const pagePlanFile = (dirs) => path.join(dirs.notes, "page-plan.md");
 export const unusedFile = (dirs) => path.join(dirs.notes, "left-out.md");
-const progressFile = (dirs) => path.join(runDir(dirs), "writing.json");
+const progressFile = (dirs, name) => path.join(runDir(dirs), `${name}.json`);
 const LAYOUT = fileURLToPath(new URL("../../references/knowledgebase.md", import.meta.url));
 
 export const LEFT_BATCH = 40;
@@ -121,7 +121,7 @@ export function collectNotes({ dirs, plan, claims, verdicts }) {
 // Which note belongs to which page
 
 // By the kind of file a note comes from, or by what it talks about.
-const TOPICS = {
+export const TOPICS = {
   "architecture.md": { words: /\b(calls?|publish\w*|subscrib\w*|queues?|topics?|exchanges?|gateway|prox(y|ies)|communicat\w*|protocols?|connects? to|webhooks?|event[- ]driven|architecture)\b/i },
   "build-and-deploy.md": { kinds: ["ci", "build", "changelog"], words: /\b(pipelines?|workflows?|releases?|registry|artifacts?|docker images?|container images?|published? (to|as|on)|deploy\w*|rollback|tags?)\b/i },
   "infrastructure.md": { kinds: ["deploy"], words: /\b(clusters?|namespaces?|replicas?|helm|terraform|kubernetes|k8s|ingress|load balancer|volumes?|dns|hosts?|vms?|autoscal\w*|buckets?|regions?|ports?)\b/i },
@@ -220,7 +220,8 @@ export function pageSpec(page) {
 // ---------------------------------------------------------------------------
 // Progress
 
-export const writingProgress = (dirs) => readJson(progressFile(dirs), { done: [], open: null });
+/** name: "writing" for /bigbang, "updating" for /gravity. */
+export const writingProgress = (dirs, name = "writing") => readJson(progressFile(dirs, name), { done: [], open: null });
 
 /**
  * The next part of a page's notes, or the page that must be written first. The parts of
@@ -228,20 +229,20 @@ export const writingProgress = (dirs) => readJson(progressFile(dirs), { done: []
  * `code`: what stood at the end of the last part.
  * Returns {page, part, of, lines, exists, code}, {unseen: page}, {write: page} or {finished: true}.
  */
-export function nextPage({ dirs, order, exists, lines, room, again, code }) {
-  const p = writingProgress(dirs);
+export function nextPage({ dirs, name = "writing", order, exists, lines, room, again, code }) {
+  const p = writingProgress(dirs, name);
   const show = () => {
     const { page, parts, at } = p.open;
     p.done = p.done.filter((x) => x !== page);
     if (at + 1 >= parts.length) p.done.push(page);
     p.open.code = endCode();
-    writeJson(progressFile(dirs), p);
+    writeJson(progressFile(dirs, name), p);
     return { page, part: at, of: parts.length, lines: parts[at], exists: exists(page), code: p.open.code };
   };
   if (p.open?.code && !again) {
     if (code?.toLowerCase() !== p.open.code) return { unseen: p.open.page };
     delete p.open.code;
-    writeJson(progressFile(dirs), p);
+    writeJson(progressFile(dirs, name), p);
   }
   if (p.open && again) {
     p.open.parts.splice(p.open.at, 1, ...splitParts(p.open.parts[p.open.at], room(p.open.page)));

@@ -30,7 +30,8 @@ export const isExcluded = (file) => holdsSecrets(file) || (!EXCLUDE_EXCEPT.test(
 /** A folder that isn't worth walking into. One named credentials can hold programs. */
 const closedFolder = (dir) => [...SECRETS, ...EXCLUDED].some((x) => x(`${dir}/x`));
 
-const git = (dir, ...args) =>
+/** Git on this machine only: nothing here fetches. */
+export const git = (dir, ...args) =>
   execFileSync("git", ["-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-C", dir, ...args], {
     encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "ignore"],
   });
@@ -45,9 +46,9 @@ export const headOf = (dir) => {
 /**
  * The project's sources with their folder on this machine, from state.json.
  * Returns {ready: [...], missing: [{id, problem}]}: missing ones still need to be
- * acquired or recorded.
+ * acquired or recorded. moving: a clone may be at a newer revision than the recorded one.
  */
-export function resolveSources(t0, dirs) {
+export function resolveSources(t0, dirs, { moving = false } = {}) {
   const state = readJson(path.join(dirs.state, "state.json"), {});
   const recorded = state.sources ?? {};
   const wanted = listSources(t0);
@@ -88,20 +89,25 @@ export function resolveSources(t0, dirs) {
     else { missing.push({ id, problem: "has no \"cache\" folder in state.json" }); continue; }
     if (!fs.existsSync(dir)) { missing.push({ id, problem: `its folder doesn't exist: ${toPosix(dir)}` }); continue; }
     if (!rec.revision) { missing.push({ id, problem: "has no \"revision\" in state.json" }); continue; }
-    let moved;
-    if (kind === "git") {
+    if (kind === "git" && !moving && state.status !== "updating") {
       const head = headOf(dir);
-      if (head !== rec.revision && state.status === "updating") moved = head;
-      else if (head !== rec.revision) { missing.push({ id, problem: `state.json says revision ${rec.revision}, but the folder is at ${head}. Record the full commit id` }); continue; }
+      if (head !== rec.revision) { missing.push({ id, problem: `state.json says revision ${rec.revision}, but the folder is at ${head}. Record the full commit id` }); continue; }
     }
     // A source can be one file. Its paths start at the folder it is in.
-    ready.push({ ...source, id, kind, dir, root: isFile(dir) ? path.dirname(dir) : dir, revision: rec.revision, collection: rec.collection, moved });
+    ready.push({ ...source, id, kind, dir, root: isFile(dir) ? path.dirname(dir) : dir, revision: rec.revision, collection: rec.collection });
   }
   return { ready, missing, state };
 }
 
 // ---------------------------------------------------------------------------
 // Listing
+
+/** Which paths of a source may be read, by the built-in rules and the T0's. */
+export function mayRead(source, t0) {
+  const include = (source.include ?? []).map((p) => glob(p));
+  const exclude = [...(source.exclude ?? []), ...(t0.safety?.exclude ?? [])].map((p) => glob(p, { anyDepth: true }));
+  return (f) => !isExcluded(f) && (!include.length || include.some((x) => x(f))) && !exclude.some((x) => x(f));
+}
 
 /** Every file of a source that may be read, as sorted forward-slash paths. */
 export function listFiles(source, t0) {
@@ -128,13 +134,10 @@ export function listFiles(source, t0) {
     };
     walk(dir, "");
   }
-  const include = (source.include ?? []).map((p) => glob(p));
-  const exclude = [...(source.exclude ?? []), ...(t0.safety?.exclude ?? [])].map((p) => glob(p, { anyDepth: true }));
+  const may = mayRead(source, t0);
   const real = fs.realpathSync(dir);
   const files = [...new Set(all)].filter((f) => {
-    if (isExcluded(f)) return false;
-    if (include.length && !include.some((x) => x(f))) return false;
-    if (exclude.some((x) => x(f))) return false;
+    if (!may(f)) return false;
     try {
       const full = path.join(dir, f);
       const st = fs.lstatSync(full);

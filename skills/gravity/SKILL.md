@@ -9,8 +9,9 @@ description: Keeps a bigbang knowledge base and project skill up to date. Detect
 
 gravity ships with bigbang and depends on it. `<bigbang>` below means the `bigbang` skill folder next to this one (`../bigbang/` from this file). If it isn't there, stop and tell the user to install bigbang alongside gravity.
 
-`<bb>` below means `node <bigbang>/scripts/bb.mjs`, bigbang's script, run from the hub or the project folder. It needs Node.js 18 or later and no install. It compares the T0, searches the sources, and checks the result.
+`<bb>` below means `node <bigbang>/scripts/bb.mjs`, bigbang's script, run from the hub or the project folder. It needs Node.js 18 or later and no install. It finds what changed, corrects line numbers that only moved, hands you each affected page with its changes, and checks the result. You fetch the sources, judge and write.
 
+- **Follow `<bb> next`.** Don't look for changed files or affected pages yourself where the script can.
 - **Never say "unchanged" about the T0 unless `<bb> start` said so.**
 - **Only `<bb> finish` completes a run.** Never set `"status": "complete"` in `state.json`, and never write `T0.last.yaml` or `run.json` yourself.
 - **No Node.js, or no shell?** Do these steps by hand, as `references/change-detection.md` and "Without the script" in `<bigbang>/SKILL.md` say. Delete `.bigbang/run.json` if it exists, because it no longer matches, and say in the report that the result wasn't checked by bigbang's script.
@@ -53,7 +54,7 @@ Names and `--all` find the hub the same way bigbang does ("Finding the hub" in `
 1. **Check the state.** Read `<root>/.bigbang/state.json`:
    - **Missing:** there is no knowledge base yet. Suggest `/bigbang` and stop.
    - **`status: in-progress`:** a bang was interrupted. Suggest `/bigbang` to resume it, and stop.
-   - **`status: updating`:** a previous gravity run was interrupted. That's fine: carry on. The last completed state is still in place (see "Write the revisions last" in `knowledgebase.md`). Remember the `gravity.pages_written` list from the state: step 5 needs it.
+   - **`status: updating`:** a previous gravity run was interrupted. That's fine: carry on. The last completed state is still in place (see "Write the revisions last" in `knowledgebase.md`). `<bb> next` goes on where it stopped.
 2. **Check the T0:** run `<bb> start <project>`. It checks the T0 and its base, and compares it with the last completed run. It changes nothing here, because a knowledge base exists. If it reports problems, pass them on and stop.
 
 ### Step 2: What changed in the T0
@@ -62,39 +63,41 @@ The output of `<bb> start` lists every key that changed, old → new, or says "u
 
 ### Step 3: What changed in the sources
 
-Follow `references/change-detection.md` § Collections, then § Sources. Re-listing collections finds repos that were added, archived, removed or renamed. Check `shared` sources last (§ `shared` sources): their usage depends on the project repos' dependency files. For each source you get either:
-- **unchanged**;
-- **lists of files** added, modified and deleted; or
-- **changed as a whole**: URL, MCP, package and command sources, which can't list files. Wiki spaces read by page tree are the exception: they give page lists like files.
+**With `--check`,** only look, and fetch nothing: follow `references/change-detection.md` § Collections and § Sources. Show a table of source | last revision | now | status (up to date / N commits behind / changed / not checked, with the reason). Lead with one plain sentence, e.g. "The Sample knowledge base is behind in 2 of 19 sources; run `/gravity sample` to update it." Then stop.
 
-**With `--check`:** stop here. Show a table of source | last revision | now | status (up to date / N commits behind / changed / not checked, with the reason). Lead with one plain sentence, e.g. "The Sample knowledge base is behind in 2 of 19 sources; run `/gravity sample` to update it."
+Otherwise:
+
+1. **Collections and shared sources.** Follow `references/change-detection.md` § Collections and § `shared` sources: which repos came or went, and which library versions the project uses now.
+2. **New sources** from step 2 or a collection: acquire them and record them in `state.json`, as bigbang does ("Step 3" in `<bigbang>/SKILL.md`). **Never change the revision of a source that was there before:** `<bb> finish` does that. The script compares with it.
+3. **Run `<bb> changes`** (with `--only <id>`: `<bb> changes --source <id>`). It writes nothing. First it lists the clones to fetch, with the commands. Run those, then `<bb> changes` again. It then shows:
+   - which files changed in each Git source and local folder;
+   - which pages that affects, and why;
+   - which pages somebody edited by hand;
+   - which sources only you can compare.
+4. **Wikis, web pages, packages and commands:** compare them as `references/change-detection.md` § Sources says.
 
 **If nothing changed** in the T0 or any source, say "Everything is up to date (last updated <date>)" and stop. Write nothing.
 
 ### Step 4: Work out the affected pages
 
-Follow `references/impact.md`. The result is:
-- pages to **update**, each with the reason (which change touched it);
-- pages to **add**;
-- pages to **delete**;
-- whether the **project skill** needs refreshing;
-- whether the **HTML** needs rebuilding.
+`<bb> changes` lists the pages that changed files affect. Add what it can't know, following `references/impact.md`:
+- pages affected by changes in the T0, by new or removed sources, and by the sources you compared yourself;
+- pages to **add** and to **delete**;
+- whether the **project skill** needs refreshing, and whether the **HTML** needs rebuilding.
 
-If the code changed but no page is affected, still do the last steps: the changelog, and `<bb> finish`, which makes a new map of the code.
+If the code changed but no page is affected, still do the last steps: `<bb> next`, the changelog, and `<bb> finish`, which makes a new map of the code.
 
 ### Step 5: Check for hand edits
 
-For every page you're about to update or delete:
+`<bb> changes` names the pages that somebody edited by hand since the last run, and `<bb> next` says so again on the page itself. For each one that you're about to update or delete:
 
-1. **Compare hashes.** Compare its current SHA-256, computed after turning CRLF line endings into LF, with its `hash` in `manifest.json`. **If you can't compute a hash** (no shell in your tool), never assume the page is unchanged. If the hub is a git repo, compare the page with its last committed version instead; otherwise treat it as possibly edited (step 4). Either way, say so in the plan.
-2. **If they match,** the page is as generated. Carry on.
-3. **If they differ** and the page is in `gravity.pages_written` from an interrupted run, it is our own partial work. Carry on.
-4. **Otherwise someone edited it by hand.**
-   - Text inside `<!-- human -->…<!-- /human -->` blocks is always kept, so edits there are fine.
-   - If the page was also edited outside those blocks, tell the user what changed and ask:
-     - **overwrite** the edit;
-     - **skip** this page this time (it stays as it is, flagged in the report); or
-     - **keep the edit as a human note** by wrapping the edited text in human markers, then update the page around it.
+- Text inside `<!-- human -->…<!-- /human -->` blocks is always kept, so edits there are fine.
+- If the page was also edited outside those blocks, tell the user what changed and ask:
+  - **overwrite** the edit;
+  - **skip** this page this time: it stays as it is, flagged in the report. Give "edited by hand, skipped" as the reason when `<bb> next` asks for the page; or
+  - **keep the edit as a human note** by wrapping the edited text in human markers, then update the page around it.
+
+Without the script, compare each page's SHA-256, computed with LF line endings, with its `hash` in `manifest.json`. If you can't compute it, never assume the page is unchanged: compare it with its last committed version, and say so in the plan.
 
 ### Step 6: Show the plan
 
@@ -112,21 +115,29 @@ Then:
 - **`$ command` sources:** if any will run and `safety.commands` is `ask`, ask once before running them. On a no, mark them "not checked" and carry on with the rest.
 - **Otherwise** say that you are starting and go on without asking. For runs nobody is watching, see "Unattended runs" below.
 
-Then set `state.json` `"status": "updating"` and `"gravity": { "started": <now>, "pages_written": [] }`.
+Then set `state.json` `"status": "updating"` and `"gravity": { "started": <now> }`.
 
-### Step 7: Read the changes
+### Step 7: Read what the script can't show
 
-For each changed source, acquire the new revision as in `<bigbang>/references/sources.md` (pull or re-clone, fetch, read, run), applying excludes and redaction.
+`<bb> next` shows the changes in Git sources and local folders, page by page. Read the rest yourself, applying excludes and redaction (`<bigbang>/references/safety.md`), and write focused notes to `.bigbang/notes/<id>.md`, with `path#L` citations:
 
-Write focused notes to `.bigbang/notes/<id>.md`. Cover only the changes: what each added, modified or deleted file means, with `path#L` citations. **The existing KB pages are your baseline**, so you don't need to re-survey unchanged parts.
+- **Changed wiki pages, web pages, packages and commands:** what each change means. The existing pages are your baseline, so you don't need to read unchanged parts again.
+- **New sources:** read every file bigbang's depth table names ("Depth" in `<bigbang>/references/sources.md`), and take notes as in its survey.
 
-For new sources from step 2, read every file bigbang's depth table names ("Depth" in `<bigbang>/references/sources.md`), and take notes as in its survey.
-
-`<bb> search "<words>"` searches every file of every source, and `<bb> open <id>:<path>#L10-L80` reads a part of one, without excluded files and secrets. They work once the source is fetched and recorded in `state.json`. Before you call something unknown, search for it in at least two ways.
+`<bb> search "<words>"` searches every file of every source, and `<bb> open <id>:<path>#L10-L80` reads a part of one, without excluded files and secrets. Before you call something unknown, search for it in at least two ways.
 
 ### Step 8: Update the pages
 
-Follow `<bigbang>/references/knowledgebase.md` for the format and the audience layering (plain language first). Write each page with your file-writing tool, not through a shell command: Windows limits how long a command can be.
+**Run `<bb> next`** (with `--only <id>`: `<bb> next --source <id>` the first time), and do what it says until it has no more pages.
+
+- It first corrects the citations whose lines only moved, on all pages. It also corrects them in the changelog, and the revisions on `sources.md`.
+- Then it hands out each affected page with the statements to check, the old and new lines, and new files.
+- Update the page. If nothing on it has to change, write down why, in the file it names. `<bb> finish` refuses while a page is open.
+- **If a source can't be fetched,** it asks for a reason. Give one only after you tried, and say it in the report.
+
+**Then the pages that need your judgment** (step 4): T0 changes, the sources from step 7, pages to add and delete, and the summary pages, by the cascade rules in `impact.md`.
+
+For every page, follow `<bigbang>/references/knowledgebase.md` for the format and the audience layering (plain language first). Write each page with your file-writing tool, not through a shell command: Windows limits how long a command can be.
 
 - **Update in place.**
   - Keep the page's structure, and every section whose citations still hold.
@@ -138,10 +149,7 @@ Follow `<bigbang>/references/knowledgebase.md` for the format and the audience l
 - **New pages:** write them in full, as bigbang would.
 - **Deleted pages:** remove them, and fix or remove every link to them in other pages.
 - **Redaction** runs again on everything you write.
-- **Cascade.** After the direct updates, apply the cascade rules in `impact.md` (index, overview, architecture, glossary, open questions, sources).
-- **Leave "What was read" on `sources.md` as it is** (between the `<!-- bigbang:reading -->` markers). It describes the full bigbang run.
-- **Leave "Where the code is" on component pages and "Where the other code is" on `architecture.md` to the script** (between the `<!-- bigbang:code -->` markers). `<bb> check` updates it on the pages you wrote.
-- **Record progress.** After writing each page, add its path to `state.json` `gravity.pages_written`. An interrupted run can then resume, and the check in step 9 knows which pages are yours.
+- **Leave the script's own parts alone:** "What was read" on `sources.md`, which describes the full bigbang run, and "Where the code is" on component pages and `architecture.md`, which `<bb> check` updates.
 
 ### Step 9: Changelog, project skill and check
 
@@ -149,13 +157,13 @@ Follow `<bigbang>/references/knowledgebase.md` for the format and the audience l
    - **What changed in the project** comes first. Write it in plain language, leading with the effect on users or the business. Every item has a citation.
    - Then the pages updated, added and removed, and the source revision ranges.
 2. **Refresh the project skill** if `impact.md` says so. Re-fill the template as in `<bigbang>/references/project-skill.md` and write `<root>/skills/<slug>/SKILL.md`. If `state.install` records an installed copy, reinstall it as in `<bigbang>/references/install.md`.
-3. **Update `manifest.json`:** changed entries, removed pages gone, `generated` set to now. Leave the hashes alone: the check updates them for the pages in `gravity.pages_written` only, so hand edits on other pages stay visible.
-4. **Run `<bb> check`** and fix what it reports. Problems on pages you wrote block the run. Problems on other pages are warnings: mention them in the report, and fix one only if this run's changes caused it. Then read a sample of the citations you added, and confirm the cited lines say what the page claims.
+3. **Update `manifest.json`:** changed entries, removed pages gone, `generated` set to now. Leave the hashes alone: the check updates them, except on pages that somebody edited by hand and you left alone, so that edit stays visible.
+4. **Run `<bb> check`** and fix what it reports. Problems on pages you wrote or were given block the run. Problems on other pages are warnings: mention them in the report, and fix one only if this run's changes caused it. Then read a sample of the citations you added, and confirm the cited lines say what the page claims.
 
 ### Step 10: HTML
 
 If `knowledgebase.html` is true:
-- regenerate the HTML for every page written or added;
+- regenerate the HTML for every page written or added (pages where only line numbers changed have it already);
 - delete the HTML for deleted pages;
 - regenerate `assets/nav.js` if pages were added, removed or renamed.
 
@@ -165,21 +173,20 @@ Follow `<bigbang>/references/html.md`.
 
 Write these **last** (see "Write the revisions last" in `knowledgebase.md`):
 
-1. `provenance.json`: replace the entries of every page written, and drop deleted pages.
-2. `inventory/<id>.json` for changed `local` sources. Delete inventories of removed sources.
-3. `state.json`:
-   - the new source revisions;
+1. `inventory/<id>.json` for wiki spaces read by page tree. Delete inventories of removed sources.
+2. `state.json`:
+   - the new revisions of the sources you compared yourself, and of new ones. `<bb> finish` records those of Git sources and local folders;
    - `collections` with the new repo lists;
    - removed sources gone;
    - `gravity.summary`: one plain sentence on what changed, for the history.
-4. **Run `<bb> finish`.** It checks once more. Then it sets the status, `t0_hash` and `history`, removes the `gravity` field, and writes `T0.last.yaml`, a new map of the code and the receipt. If it reports a problem, fix it and run it again: the run isn't complete until it passes.
+3. **Run `<bb> finish`.** It checks once more. Then it sets the status, revisions, `t0_hash` and `history`, removes the `gravity` field, and writes `T0.last.yaml`, `provenance.json`, a new map of the code and the receipt. If it reports a problem, fix it and run it again: the run isn't complete until it passes.
 
 **Publish to universe**, as in bigbang step 9: from the hub root, run `npx bigbang-kb announce <slug>`. The universe moves the project's agent to the updated knowledge base. It does nothing when no universe is configured or running on this machine, and a failure never fails the run. Skip it in unattended runs (see below).
 
 **Report** in plain language:
 - what changed in the project, in 2–5 bullets that mirror the changelog entry;
 - the pages updated, added and removed, as counts plus a link to `changelog.md`;
-- pages skipped because of hand edits;
+- pages skipped because of hand edits, and pages you left as they are, with the reason (`finish` prints them);
 - sources that failed and why;
 - whether the skill was refreshed;
 - what the publish step said, in one line.

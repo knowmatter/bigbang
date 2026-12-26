@@ -20,7 +20,7 @@ const MAX_NAMES = 80;
 const MAX_WORDS = 30;
 const MAX_ROWS = 30;
 
-const NOT_MAPPED = { test: "tests", generated: "generated", boilerplate: "boilerplate" };
+export const NOT_MAPPED = { test: "tests", generated: "generated", boilerplate: "boilerplate" };
 export const CODE_KINDS = new Set(["code", "route", "model", "entry", "migration"]);
 
 // ---------------------------------------------------------------------------

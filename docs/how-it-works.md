@@ -173,7 +173,7 @@ The README shows [the whole folder](../README.md#what-you-get-after-bigbang). In
 | File | Used by |
 |---|---|
 | `state.json`: every source with its revision | gravity, the project skill, universe |
-| `provenance.json`: which files each page was built from | gravity |
+| `provenance.json`: which files each page cites, with their hashes. `inventory/`: the same for whole folders that aren't in Git | gravity |
 | `T0.last.yaml`: the T0 of the last run | gravity |
 | `run.json`: the receipt | `announce` and `verify` |
 | `code-map.jsonl` | universe, the project skill |
@@ -191,16 +191,21 @@ For questions about right now, such as "why are orders failing?", it lists the l
 
 ## gravity: keeping it up to date
 
-gravity rewrites only the pages that a change affects.
+gravity rewrites only the pages that a change affects. As in bigbang, **the script leads and the AI judges**: `bb.mjs changes` shows what changed and writes nothing, and `next` hands out the affected pages one by one. The code is in `lib/changes.mjs`.
 
 1. **What changed in the T0?** `bb.mjs start` compares it with `T0.last.yaml`, key by key.
-2. **What changed in the sources?** For git, the revision in `state.json` is compared with the newest one, and `git diff` lists the files. Folders outside git are compared by file hashes, and web pages and wikis by content or version. The rules are in [`change-detection.md`](../skills/gravity/references/change-detection.md).
-3. **Which pages does that affect?** `provenance.json` says which pages cite a changed file. New files are placed by their kind, and summary pages are updated only when something they sum up changed. The rules are in [`impact.md`](../skills/gravity/references/impact.md).
-4. **Was a page edited by hand?** Its hash then differs from the one in `manifest.json`. gravity asks before it overwrites such a page, and in an unattended run it skips it. Text between `<!-- human -->` and `<!-- /human -->` is always kept.
-5. **Update.** It reads the changes, rewrites the affected sections and adds an entry to `changelog.md` in plain language.
-6. **Check and finish** with the same script. Problems on pages of this run block it; problems on other pages are warnings. `finish` makes a new code map and receipt. The receipt keeps the reading record of the last full `/bigbang` run.
+2. **What changed in the sources?** The AI fetches the clones that the script names, because the script never uses the network. The script then compares the revision of the last run with the new one, using `git diff`. Folders outside Git, and changes that weren't committed, are compared by file hashes. Wikis, web pages, packages and commands are compared by the AI. The rules are in [`change-detection.md`](../skills/gravity/references/change-detection.md).
+3. **Which pages does that affect?** The script follows every citation from the old version of a file to the new one:
+   - **The lines only moved,** within the file or because the file was renamed: the script corrects the citation. Nobody has to look at it.
+   - **The lines changed:** the page is affected.
+   - **The lines or the file are gone:** the page is affected, and the citation is marked `-gone`. The checks refuse that mark, so the AI must cite something else or take the statement out.
 
-**gravity is less strict than bigbang.** The script compares the T0, searches, opens and checks. Finding the changes and choosing the pages is done by the AI, following the two reference files. `next` doesn't lead a gravity run.
+   Files that explain the system, such as docs, pipelines, deployment and config, count even when no page cites them. So does new code. Changes in the T0 and the summary pages are the AI's part, by the rules in [`impact.md`](../skills/gravity/references/impact.md).
+4. **Was a page edited by hand?** Its hash then differs from the one in `manifest.json`. gravity asks before it overwrites such a page, and in an unattended run it skips it. Text between `<!-- human -->` and `<!-- /human -->` is always kept.
+5. **Update.** `next` shows, for each affected page, the statements to check with their old and new lines, and new files. The AI updates the page, or writes down why nothing on it has to change. Then it adds an entry to `changelog.md` in plain language.
+6. **Check and finish** with the same script. `finish` refuses while an affected page is open. Problems on pages of this run block it; problems on other pages are warnings. `finish` records the new revisions, and makes a new code map and receipt. The receipt keeps the reading record of the last full `/bigbang` run.
+
+**The work list is committed.** While a run is going on, `.bigbang/update.json` holds the affected pages and their changes. Line numbers may be corrected only once, so this list must stay together with the pages it belongs to. `finish` deletes it.
 
 ## Publishing: from the hub to universe
 
@@ -287,7 +292,8 @@ universe keeps a bare git clone per repository: no working files, and nothing fr
 - **Not all code of a large project is read.** The pages say which code was, and the rest is found when someone asks.
 - **The AI can still be wrong.** The checks catch missing, broken and unsupported facts. A wrong reading of the right line can pass, and two runs on the same project give different pages.
 - **The script knows files by their path and simple patterns.** It can sort an unusual project wrongly, and it misses some names in the code. The path is always on the map.
-- **gravity depends more on the AI** than bigbang does (see above).
+- **gravity notices what a page cites.** Code that changed and that no page cites is only named to the AI. When a statement cites the wrong lines, a change to the right ones goes unnoticed.
+- **In gravity, the AI still compares wikis and web pages,** and decides about changes in the T0 and about summary pages. No script checks that it did.
 - **universe can only open code in git repositories it can reach,** not in a folder on someone's computer or in a wiki.
 - **universe has no access control per project.** Anyone who can open it can ask every agent in it.
 - **Without Node.js or a shell,** bigbang still works by its written instructions, but nothing proves what was read.
@@ -302,6 +308,7 @@ Some things exist in two places, because bigbang must run without an install and
 | Files that are never read | `lib/files.mjs` | `universe/src/knowledge/excludes.ts`, `references/safety.md`, the cases in `scripts/exclude_cases.json` |
 | How secrets are removed | `lib/redact.mjs` | `universe/src/knowledge/redact.ts`, `references/safety.md`, the cases in `scripts/redact_cases.json` |
 | What a page must contain, or the questions a team asks | `references/knowledgebase.md`. **The script reads this file:** keep the form of `**page.md**` and `- **Q1** …` | `projects/sample`, gravity's `impact.md` |
+| What /gravity counts as a change, and which pages it affects | `lib/changes.mjs` | gravity's `impact.md` and `change-detection.md` |
 | Which pages every project has | `REQUIRED_PAGES` in `lib/verify.mjs` | `LAST` and `TOPICS` in `lib/writing.mjs`, and everything in the row above |
 | The T0 format | `t0.schema.json` | See [Changing the T0 format](../CONTRIBUTING.md#changing-the-t0-format), and [docs/t0.md](t0.md) |
 | The rules an assistant follows | `templates/project-skill.SKILL.md` | `universe/src/agents/templates/knowledge-agent.ts`, and raise its `TEMPLATE_VERSION`; `projects/sample/skills/sample/SKILL.md` |

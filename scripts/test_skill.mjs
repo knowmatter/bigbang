@@ -17,7 +17,8 @@ const { redactLines } = await lib("redact.mjs");
 const { glob } = await lib("util.mjs");
 const { classify, isExcluded, sortFiles } = await lib("files.mjs");
 const { areasOf, buildMap, markKeyCode, outline, readMap } = await lib("codemap.mjs");
-const { verifyProject, REQUIRED_PAGES, citationsOf } = await lib("verify.mjs");
+const { verifyProject, REQUIRED_PAGES, citationsOf, mapCitations } = await lib("verify.mjs");
+const { affectedPages, follow, mapRange } = await lib("changes.mjs");
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "bigbang-test-"));
 after(() => fs.rmSync(work, { recursive: true, force: true }));
@@ -55,15 +56,16 @@ const DOCS = {
 };
 
 let count = 0;
-/** A hub with one project: a git repository and a docs folder that isn't in git. */
-function hub({ t0 = "", html = false, depth = "standard" } = {}) {
+/** A hub with one project: a git repository and a docs folder that isn't in git. copy: a hub to start from. */
+function hub({ t0 = "", html = false, depth = "standard", copy } = {}) {
   const dir = path.join(work, `hub${++count}`);
-  write(path.join(dir, ".bigbang-cache", "git", "example.com", "shop@main"), APP);
+  if (copy) fs.cpSync(copy, dir, { recursive: true });
+  else write(path.join(dir, ".bigbang-cache", "git", "example.com", "shop@main"), APP);
   const repo = path.join(dir, ".bigbang-cache", "git", "example.com", "shop@main");
   const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", "-C", repo, ...a], { stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" });
-  git("init", "-q"); git("add", "-A", "-f"); git("commit", "-qm", "x");
-  write(path.join(dir, "docs"), DOCS);
-  write(path.join(dir, "projects", "shop"), {
+  if (!copy) { git("init", "-q"); git("add", "-A", "-f"); git("commit", "-qm", "x"); }
+  if (!copy) write(path.join(dir, "docs"), DOCS);
+  if (!copy) write(path.join(dir, "projects", "shop"), {
     "T0.yaml": ["bigbang: 1", "project: Shop", "sources:", "  project:", "    shop: https://example.com/shop.git", "  docs:", "    guide: ../../docs", `knowledgebase: { html: ${html}, depth: ${depth} }`, ...[].concat(t0 || [])],
   });
   const p = { dir, repo, root: path.join(dir, "projects", "shop"), revision: git("rev-parse", "HEAD").trim() };
@@ -83,6 +85,17 @@ function hub({ t0 = "", html = false, depth = "standard" } = {}) {
         });
     });
   };
+  /** A new version of the shop. null deletes a file. */
+  p.commit = (files) => {
+    write(repo, Object.fromEntries(Object.entries(files).filter(([, t]) => t !== null)));
+    for (const [f, t] of Object.entries(files)) if (t === null) fs.rmSync(path.join(repo, f));
+    git("add", "-A", "-f"); git("commit", "-qm", "y");
+    p.fetched();
+    return git("rev-parse", "HEAD").trim();
+  };
+  /** As if somebody had run git fetch, and nothing was new. */
+  p.fetched = () => write(repo, { ".git/FETCH_HEAD": "" });
+  p.state = (change) => write(p.root, { ".bigbang/state.json": JSON.stringify({ ...JSON.parse(p.read(".bigbang/state.json")), ...change }) });
   p.record = () => {
     const s = JSON.parse(p.read(".bigbang/state.json"));
     s.sources = {
@@ -132,7 +145,7 @@ const TEAM = Array.from({ length: 12 }, (_, i) => `Q${i + 1}: not relevant, this
 function writePages(p, questions = QUESTIONS) {
   for (const f of REQUIRED_PAGES) write(p.file("knowledgebase"), { [f]: page(f.replace(".md", ""), f === "open-questions.md" ? questions : f === "development.md" ? (p.cites ?? []).join("\n") : "The shop starts here. [shop:src/index.js#L1-L2]") });
   write(p.file("knowledgebase"), { "manifest.json": JSON.stringify({ bigbang: 1, project: { name: "Shop", slug: "shop" }, pages: REQUIRED_PAGES.map((f) => ({ path: f, title: f })), sources: [] }) });
-  write(p.root, { "skills/shop/SKILL.md": "---\nname: shop\ndescription: x\n---\n", ".bigbang/provenance.json": "{}" });
+  write(p.root, { "skills/shop/SKILL.md": "---\nname: shop\ndescription: x\n---\n" });
 }
 /** Write the pages, and take the notes for each one until the script has nothing left to hand out. */
 async function finishWriting(p, questions = QUESTIONS) {
@@ -158,6 +171,56 @@ async function secondLook(p) {
   }
   throw new Error("the second look never ended");
 }
+const RULES = ["// Rules for orders.", "export const RETURN_DAYS = 14;", "", "export function canReturn(order) {", "  return order.age <= RETURN_DAYS;", "}", "", "export function shippingCosts(order) {", "  return order.total > 50 ? 0 : 5;", "}"];
+const NOTE = "<!-- human -->\nAsk Kim about [shop:src/rules.js#L9].\n<!-- /human -->";
+const appGit = (dir, ...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-C", path.join(dir, "my-app"), ...a], { stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" }).trim();
+
+/** A finished knowledge base for the tests of /gravity. Built once, then copied for each of them. */
+let base;
+async function finished() {
+  base ??= (async () => {
+    const p = hub();
+    p.revision = p.commit({ "src/rules.js": RULES, "docs/old.md": "# Old\n\nThe old shop closes in June.\n" });
+    // A folder that somebody works in: its last change isn't committed.
+    write(path.join(p.dir, "my-app"), { "README.md": "# My app\n", "src/rules.js": RULES, "src/limits.js": ["// Limits.", "export const MAX_BOOKS = 20;"] });
+    appGit(p.dir, "init", "-q"); appGit(p.dir, "add", "-A"); appGit(p.dir, "commit", "-qm", "x");
+    write(path.join(p.dir, "my-app"), { "src/limits.js": ["// Limits.", "export const MAX_BOOKS = 25;"] });
+    write(p.root, { "T0.yaml": p.read("T0.yaml").replace("  docs:", "    app: ../../my-app\n  docs:") });
+    await p.bb("start", "shop"); p.record();
+    p.state({ sources: { ...JSON.parse(p.read(".bigbang/state.json")).sources, app: { section: "project", kind: "local-git", revision: `${appGit(p.dir, "rev-parse", "HEAD")}-dirty`, status: "read" } } });
+    await readAll(p); await settleClaims(p); await finishWriting(p);
+    const say = (f, text) => fs.appendFileSync(p.file(`knowledgebase/${f}`), `\n${text}\n`);
+    say("operations.md", `Orders above 50 ship for free. [shop:src/rules.js#L8-L10]\n\n${NOTE}`);
+    say("platforms.md", "Books can be returned for 14 days. [shop:src/rules.js#L2] The old shop closes in June. [shop:docs/old.md#L3]");
+    say("decisions.md", "The app ships for free above 50. [app:src/rules.js#L9] At most 25 books. [app:src/limits.js#L2] The guide speaks of wss. [guide:guide.md#L3]");
+    say("sources.md", `| shop | \`${p.revision}\` | ${p.revision.slice(0, 7)} |`);
+    say("changelog.md", "Returns are possible for 14 days [shop:src/rules.js#L2], shipping is free above 50 [shop:src/rules.js#L9], see [shop:docs/old.md#L3].");
+    await p.bb("check"); await secondLook(p);
+    const r = await p.bb("finish");
+    assert.equal(r.code, 0, r.out);
+    return p.dir;
+  })();
+  const p = hub({ copy: await base });
+  p.fetched();
+  return p;
+}
+const updating = { status: "updating", gravity: { started: "x", summary: "The shop changed." } };
+/** Go through the pages of an update. deal(page, out) changes the page, or returns why it is still right. */
+async function dealWith(p, deal = () => "nothing on this page changes") {
+  const shown = new Map();
+  for (let i = 0; i < 80; i++) {
+    const { out } = await p.bb("next");
+    const page = out.match(/^Page \d+ of \d+: (\S+\.md)/m)?.[1];
+    assert.ok(Buffer.byteLength(out) <= 22_000, `${page}: ${Buffer.byteLength(out)} bytes`);
+    if (!page) return { shown, out };
+    shown.set(page, (shown.get(page) ?? "") + out);
+    if (/More for this page follows/.test(out)) continue;
+    const why = deal(page, out);
+    if (why) fs.appendFileSync(p.file(".bigbang/notes/still-right.md"), `${page}: ${why}\n`);
+  }
+  throw new Error("the update never ended");
+}
+
 /** A run up to the point where the pages are written. */
 async function runTo(p, questions) {
   await p.bb("start", "shop"); p.record();
@@ -638,7 +701,9 @@ test("code that belongs to no component gets its own table, also after /gravity"
   assert.equal(verifyProject(p.root).status, "verified");
 
   write(p.repo, { "packages/money/tax.js": "export function addTax(m) { if (m) return m; }\n" });
-  write(p.root, { ".bigbang/state.json": JSON.stringify({ ...JSON.parse(p.read(".bigbang/state.json")), status: "updating", gravity: { started: "x", pages_written: ["architecture.md"], summary: "Tax." } }) });
+  p.state({ status: "updating", gravity: { started: "x", summary: "Tax." } });
+  p.commit({});
+  assert.match([...(await dealWith(p)).shown.values()].join(""), /2 new code files[\s\S]*shop:packages\/money\/tax\.js \(new\)/);
   const g = await p.bb("finish");
   assert.equal(g.code, 0, g.out);
   assert.match(p.read("knowledgebase/architecture.md"), /\| `shop:packages\/money` \| 2 \| only mapped \|/);
@@ -770,18 +835,16 @@ test("a source that failed must be named under Not read", async () => {
 });
 
 test("a gravity run is checked on the pages it wrote, and keeps the reading record", async () => {
-  const p = hub();
-  await runTo(p);
-  assert.equal((await p.bb("finish")).code, 0);
+  const p = await finished();
   const before = JSON.parse(p.read(".bigbang/run.json"));
-  const state = { ...JSON.parse(p.read(".bigbang/state.json")), status: "updating", gravity: { started: "x", pages_written: ["overview.md"], summary: "The shop starts faster." } };
-  write(p.root, { ".bigbang/state.json": JSON.stringify(state) });
-  write(p.file("knowledgebase"), { "overview.md": page("Overview", "[shop:src/index.js#L50]"), "glossary.md": page("Glossary", "[shop:src/index.js#L60]") });
+  p.state({ status: "updating", gravity: { started: "x", summary: "The shop starts faster." } });
+  p.commit({ "src/index.js": ["import http from 'node:http';", "http.createServer().listen(9090); // no TLS"] });
+  assert.match((await p.bb("finish")).out, /the changes haven't been looked at yet/);
+  await dealWith(p, (f) => (f === "overview.md" ? void write(p.file("knowledgebase"), { [f]: page("Overview", "[shop:src/index.js#L50]") }) : "it says nothing about the port"));
   const bad = await p.bb("finish");
   assert.equal(bad.code, 1);
   assert.match(bad.out, /1 problem to fix:\n {2}overview\.md/);
-  assert.match(bad.out, /not blocking:[\s\S]*glossary\.md/);
-  write(p.file("knowledgebase"), { "overview.md": page("Overview", "[shop:src/index.js#L1]"), "glossary.md": page("glossary") });
+  write(p.file("knowledgebase"), { "overview.md": page("Overview", "[shop:src/index.js#L1]") });
   const r = await p.bb("finish");
   assert.equal(r.code, 0, r.out);
   const after = JSON.parse(p.read(".bigbang/run.json"));
@@ -789,8 +852,227 @@ test("a gravity run is checked on the pages it wrote, and keeps the reading reco
   assert.deepEqual(after.reading, before.reading);
   const done = JSON.parse(p.read(".bigbang/state.json"));
   assert.equal(done.gravity, undefined);
-  assert.deepEqual(done.history.map((h) => [h.run, h.summary]), [["bigbang", "Knowledge base created from 2 sources."], ["gravity", "The shop starts faster."]]);
+  assert.deepEqual(done.history.map((h) => [h.run, h.summary]), [["bigbang", "Knowledge base created from 3 sources."], ["gravity", "The shop starts faster."]]);
   assert.equal(verifyProject(p.root).status, "verified");
+});
+
+test("lines are followed from the old version of a file to the new one", () => {
+  const old = ["import a", "", "const limit = 14;", "function cancel(order) {", "  if (order.sent) return false;", "  return true;", "}", "const last = 1;"];
+  // Two lines more at the top.
+  const above = [{ o: 1, oc: 0, n: 2, nc: 2 }];
+  assert.deepEqual(mapRange(above, 1, 1), { from: 1, to: 1, same: true, gone: false });
+  assert.deepEqual(mapRange(above, 3, 7), { from: 5, to: 9, same: true, gone: false });
+  assert.equal(mapRange(above, 1, 3).same, false);
+  // Line 3 changed, line 6 is gone.
+  const both = [{ o: 3, oc: 1, n: 3, nc: 1 }, { o: 6, oc: 1, n: 5, nc: 0 }];
+  assert.deepEqual([mapRange(both, 3, 3), mapRange(both, 8, 8)].map((r) => [r.from, r.to, r.same]), [[3, 3, false], [7, 7, true]]);
+  assert.equal(mapRange(both, 6, 6).gone, true);
+  const at = (hunks, now, from, to) => { const r = follow({ hunks, old, now }, from, to); return `${r.state} ${r.from}-${r.to}`; };
+  const changed = [...old]; changed[2] = "const limit = 30;";
+  assert.equal(at([{ o: 3, oc: 1, n: 3, nc: 1 }], changed, 3, 3), "changed 3-3");
+  // A line that was added right above it is in the same block for Git.
+  const next = [...old.slice(0, 2), "// Agreed with support.", "const limit = 30;", ...old.slice(3)];
+  assert.equal(at([{ o: 3, oc: 1, n: 3, nc: 2 }], next, 3, 3), "changed 4-4");
+  // Only the indentation is new.
+  const indented = [...old]; indented[4] = "      if (order.sent) return false;";
+  assert.equal(at([{ o: 5, oc: 1, n: 5, nc: 1 }], indented, 4, 5), "same 4-5");
+  // The function moved below the last line.
+  const moved = [...old.slice(0, 3), old[7], ...old.slice(3, 7)];
+  assert.equal(at([{ o: 4, oc: 4, n: 3, nc: 0 }, { o: 8, oc: 0, n: 5, nc: 4 }], moved, 4, 7), "same 5-8");
+  // One line became forty: which of them says it now isn't for the script to guess.
+  const rewritten = [...old.slice(0, 2), ...Array.from({ length: 40 }, (_, i) => `rule ${i}`), ...old.slice(3)];
+  assert.equal(at([{ o: 3, oc: 1, n: 3, nc: 40 }], rewritten, 3, 3), "gone 3-3");
+  // Another text took the place of the function.
+  const replaced = [...old.slice(0, 3), "// Orders are final.", "import b", old[7]];
+  assert.equal(at([{ o: 4, oc: 4, n: 4, nc: 2 }], replaced, 5, 6), "gone 5-6");
+  assert.equal(follow({ hunks: null, old: null, now: old }, 3, 3).state, "unknown");
+});
+
+test("citations are changed in the text only, not in code, notes from people or the script's tables", () => {
+  const keep = ["<!-- human -->\nWe checked [shop:a.js#L1]\n<!-- /human -->", "`[shop:a.js#L1]`", "```\n[shop:a.js#L1]\n```", "<!-- bigbang:code -->\n[shop:a.js#L1]\n<!-- /bigbang:code -->", "[T0:project.name] [a:b](c.md)"].join("\n");
+  assert.equal(mapCitations(`One [shop:a.js#L1].\n${keep}\nTwo [shop:a/[id].js#L1]`, (c) => (c.id === "shop" ? `[shop:${c.path}#L9]` : null)), `One [shop:a.js#L9].\n${keep}\nTwo [shop:a/[id].js#L9]`);
+});
+
+test("/gravity: the script finds the changes, corrects moved lines, and hands out the affected pages", async () => {
+  const p = await finished();
+  // finish wrote what this run compares with.
+  const cites = JSON.parse(p.read(".bigbang/provenance.json"))["platforms.md"];
+  assert.deepEqual(cites.map((c) => c.path).sort(), ["docs/old.md", "src/index.js", "src/rules.js"]);
+  assert.match(cites[0].hash, /^sha256:[0-9a-f]{64}$/);
+  assert.match((await p.bb("changes")).out, /nothing in the sources that were compared\nNo changes: shop, app, guide\n\nPages to look at: 0 of 14/);
+  const htmlOf = (f) => ({ [f.replace(/\.md$/, ".html")]: `<script type="text/markdown">${p.read(`knowledgebase/${f}`)}</script>\n` });
+  write(p.root, { "T0.yaml": p.read("T0.yaml").replace("html: false", "html: true") });
+  for (const f of REQUIRED_PAGES) write(p.file("knowledgebase/html"), htmlOf(f));
+
+  // The new version: two lines more at the top, another limit, a page of the docs gone and one new.
+  const now = ["// Rules for orders.", "// Agreed with the support team.", "import { log } from './log.js';", "export const RETURN_DAYS = 30;", ...RULES.slice(2)];
+  const head = p.commit({ "src/rules.js": now, "docs/old.md": null, "docs/gifts.md": ["# Gift cards", "", "Gift cards never expire.", `password: ${PASSWORD}`], "src/log.js": "export const log = 1;\n" });
+  const all = () => JSON.stringify(fs.readdirSync(p.root, { recursive: true }).filter((f) => fs.statSync(p.file(f)).isFile()).map((f) => [f, p.read(f)]));
+  const before = all();
+  const plan = await p.bb("changes");
+  assert.equal(all(), before, "changes writes nothing");
+  assert.match(plan.out, /shop: [0-9a-f]{7} → [0-9a-f]{7}, 4 files \(2 new, 1 gone\)/);
+  assert.match(plan.out, /platforms\.md: 2 citations of changed lines or files/);
+  assert.match(plan.out, /overview\.md: .*new file shop:docs\/gifts\.md/);
+  assert.match(plan.out, /Citations whose lines only moved: \d+\./);
+  assert.ok(!/operations\.md:/.test(plan.out), "a page whose lines only moved needs nobody");
+
+  p.state({ status: "updating", gravity: { started: "x", summary: "Books can be returned for 30 days." } });
+  const first = (await p.bb("next")).out;
+  assert.match(first, /^\d+ citations? whose lines only moved ha(s|ve) the right line numbers again\.\nPage 1 of/);
+  const operations = p.read("knowledgebase/operations.md");
+  assert.match(operations, /ship for free\. \[shop:src\/rules\.js#L10-L12\]/);
+  assert.ok(operations.includes(NOTE), "notes from people stay as they are");
+  assert.ok(p.read("knowledgebase/html/operations.html").includes("#L10-L12]"));
+  assert.match(p.read("knowledgebase/changelog.md"), /14 days \[shop:src\/rules\.js\], shipping is free above 50 \[shop:src\/rules\.js#L11\], see `shop:docs\/old\.md`\./);
+  assert.ok(p.read("knowledgebase/sources.md").includes(`\`${head}\` | ${head.slice(0, 7)} |`));
+  // Going on later doesn't move the lines twice.
+  assert.equal((await p.bb("next", "--again")).code, 0);
+  assert.equal(p.read("knowledgebase/operations.md"), operations);
+
+  const change = (f, ...pairs) => write(p.file("knowledgebase"), { [f]: pairs.reduce((text, [a, b]) => text.replace(a, b), p.read(`knowledgebase/${f}`)) });
+  const deal = (f) => {
+    if (f === "platforms.md") return void change(f, ["14 days", "30 days"], [/ The old shop closes.*\]/, ""]);
+    if (f === "development.md") return void change(f, [/^.*shop:docs\/old\.md.*$/gm, ""]);
+    return "it says nothing about this";
+  };
+  const started = first.match(/^Page 1 of \d+: (\S+)/m)[1];
+  const why = deal(started);
+  if (why) write(p.root, { ".bigbang/notes/still-right.md": `${started}: ${why}\n` });
+  const { shown, out } = await dealWith(p, deal);
+  const given = first + [...shown.values()].join("");
+  assert.match(given, /\* The old shop closes in June\.\n {2}\[shop:docs\/old\.md#L3\] This file is gone\.\n {4}- 3\tThe old shop closes in June\./);
+  assert.match(given, /\* Books can be returned for 14 days\.\n {2}\[shop:src\/rules\.js#L4\] These lines changed\.\n {4}- 2\t.*= 14;\n {4}\+ 4\t.*= 30;/);
+  assert.match(given, /New file: shop:docs\/gifts\.md\n[\s\S]*Gift cards never expire\.\n.*\[REDACTED/);
+  assert.ok(!given.includes(PASSWORD));
+  assert.match(out, /pages that the changed files affect are done: 2 pages updated, \d+ still right/);
+  // The pages that changed need new HTML pages; the ones whose numbers were corrected have them.
+  const html = await p.bb("finish");
+  assert.match(html.out, /operations\.md: \[shop:src\/rules\.js#L9\]: those lines are empty\. Somebody's own note says so: don't change it, tell the user/);
+  assert.match(html.out, /2 problems to fix:\n {2}html\/development\.html.*\n {2}html\/platforms\.html/);
+  write(p.file("knowledgebase/html"), { ...htmlOf("platforms.md"), ...htmlOf("development.md") });
+  const end = await p.bb("finish");
+  assert.equal(end.code, 0, end.out);
+  assert.match(end.out, /Updated: 2 pages\. Line numbers corrected in \d+ citations?[\s\S]*Looked at and left as they are:[\s\S]*overview\.md: it says nothing about this/);
+  const state = JSON.parse(p.read(".bigbang/state.json"));
+  assert.deepEqual([state.sources.shop.revision, state.history.at(-1).pages, state.gravity], [head, 2, undefined]);
+  assert.ok(!fs.existsSync(p.file(".bigbang/update.json")));
+  assert.equal(verifyProject(p.root).status, "verified");
+
+  // An AI that writes the new revision too early doesn't hide a change.
+  const third = p.commit({ "src/rules.js": ["// One more line.", ...now] });
+  p.state({ ...updating, sources: { ...state.sources, shop: { ...state.sources.shop, revision: third } } });
+  await dealWith(p);
+  assert.match(p.read("knowledgebase/operations.md"), /#L11-L13\]/);
+});
+
+test("/gravity: folders and components that come and go, and libraries the project shares", () => {
+  const source = (id, was, list, shared = false) => {
+    const file = (state) => (f) => ({ id, was: f, path: f, state, hunks: null, kind: classify(f, []), texts: () => ({ hunks: null, now: state === "added" ? ["new"] : null, old: null }) });
+    return { id, shared, from: "a", to: "b", was, list, files: [...list.filter((f) => !was.includes(f)).map(file("added")), ...was.filter((f) => !list.includes(f)).map(file("deleted"))] };
+  };
+  const pages = new Map(Object.entries({
+    "components/cart.md": "The cart. [shop:cart/main.js]", "components/mail.md": "Sends mails. [shop:mail/main.js#L3]",
+    "architecture.md": "The services are all here. [shop:.] Handlers: [shop:cart/handlers]", "overview.md": "Text.", "platforms.md": "The log format. [log:docs/format.md#L2]", "glossary.md": "Words.",
+  }).map(([page, text]) => [page, { text }]));
+  const shop = source("shop", ["cart/main.js", "cart/package.json", "cart/handlers/add.js", "mail/main.js", "mail/package.json"], ["cart/main.js", "cart/package.json", "cart/handlers/add.js", "cart/handlers/gift.js", "pay/main.js", "pay/package.json"]);
+  const log = source("log", ["docs/format.md", "docs/a.md"], ["docs/b.md", "docs/c.md"], true);
+  const planned = [{ page: "components/cart.md", places: [{ id: "shop", path: "cart" }] }, { page: "components/mail.md", places: [{ id: "shop", path: "mail" }] }];
+  const { affected } = affectedPages({ compared: [shop, log], pages, planned, ids: new Set(["shop", "log"]) });
+  const of = (page) => { const a = affected.find((x) => x.page === page); return a ? [...a.reasons, ...a.show].join("\n") : null; };
+  assert.match(of("architecture.md"), /\[shop:\.\] The folder changed\. New: pay\. Gone: mail\./);
+  assert.match(of("architecture.md"), /\[shop:cart\/handlers\] The folder changed\. New: gift\.js\./);
+  assert.match(of("architecture.md"), /New folder that builds something: shop:pay\. If it is a component, it needs a page of its own\./);
+  assert.match(of("components/mail.md"), /its folder is gone[\s\S]*\[shop:mail\/main\.js#L3\] This file is gone\.[\s\S]*Delete the page if nothing took its place/);
+  // Of the library, only what a page says about it counts.
+  assert.match(of("platforms.md"), /\[log:docs\/format\.md#L2\] This file is gone/);
+  assert.ok(!affected.some((a) => /docs\/[abc]\.md/.test([...a.reasons, ...a.show].join(""))));
+  assert.equal(of("glossary.md"), null);
+  // A source that left the project.
+  const left = affectedPages({ compared: [], pages, planned, ids: new Set(["shop"]) }).affected;
+  assert.deepEqual(left.map((a) => a.page), ["platforms.md"]);
+  assert.match(left[0].show.join(""), /This source is no longer part of the project/);
+});
+
+test("/gravity ends only when every affected page was looked at, and lost lines are cited anew", async () => {
+  const p = await finished();
+  p.commit({ "src/rules.js": RULES.slice(0, 7) });
+  p.state(updating);
+  const { out } = await p.bb("next");
+  assert.match(out, /^Page 1 of \d+: operations\.md\nWhy: 1 citation of changed lines or files[\s\S]*\* Orders above 50 ship for free\.\n {2}\[shop:src\/rules\.js#L8-L10-gone\] These lines are gone\.\n {4}- 8\texport function shippingCosts/);
+  // Not updated, and no reason either.
+  const again = await p.bb("next");
+  assert.equal(again.code, 1);
+  assert.match(again.out, /operations\.md is still as it was: update it, or add a line to .*still-right\.md/);
+  assert.match((await p.bb("finish")).out, /1 page that the changes affect is still open: operations\.md/);
+  // A reason doesn't help when the lines are gone.
+  write(p.root, { ".bigbang/notes/still-right.md": "- `operations.md`: the shop still ships its orders\n" });
+  await dealWith(p);
+  assert.match((await p.bb("finish")).out, /1 problem to fix:\n {2}operations\.md: \[shop:src\/rules\.js#L8-L10-gone\]: these lines are gone\. Cite what says so now/);
+  write(p.file("knowledgebase"), { "operations.md": page("operations", "The shop starts here. [shop:src/index.js#L1-L2]") });
+  const end = await p.bb("finish");
+  assert.equal(end.code, 0, end.out);
+});
+
+test("/gravity keeps a page that somebody edited by hand, and says so", async () => {
+  const p = await finished();
+  const hash = () => JSON.parse(p.read("knowledgebase/manifest.json")).pages.find((x) => x.path === "platforms.md").hash;
+  const was = hash();
+  fs.appendFileSync(p.file("knowledgebase/platforms.md"), "\nKim adds: shipping is free above 50 [shop:src/rules.js#L9], call the warehouse first.\n");
+  p.commit({ "src/rules.js": ["// New.", RULES[0], "export const RETURN_DAYS = 30;", ...RULES.slice(2)] });
+  assert.match((await p.bb("changes")).out, /Edited by hand since the last run: platforms\.md/);
+  p.state(updating);
+  const { shown } = await dealWith(p, () => "edited by hand, the team decides");
+  assert.match(shown.get("platforms.md"), /SOMEBODY EDITED THIS PAGE BY HAND/);
+  assert.equal((await p.bb("finish")).code, 0);
+  assert.match(p.read("knowledgebase/platforms.md"), /Kim adds: shipping is free above 50 \[shop:src\/rules\.js#L10\]/);
+  assert.equal(hash(), was, "the next run still sees the edit");
+});
+
+test("/gravity asks for what wasn't fetched, and goes on without it only with a reason", async () => {
+  const p = await finished();
+  p.state(updating);
+  const old = new Date(Date.now() - 3_600_000);
+  for (const f of ["HEAD", "FETCH_HEAD"]) fs.utimesSync(path.join(p.repo, ".git", f), old, old);
+  const stop = await p.bb("next");
+  assert.equal(stop.code, 1);
+  assert.match(stop.out, /Not fetched since the last run[\s\S]*git -C ".*shop@main" fetch --depth 1 origin HEAD\n {2}git -C ".*shop@main" checkout --quiet --detach FETCH_HEAD/);
+  assert.ok(!fs.existsSync(p.file(".bigbang/update.json")));
+  assert.match((await p.bb("next", "--reason", "no access today")).out, /The changed files affect no page/);
+  const end = await p.bb("finish");
+  assert.equal(end.code, 0);
+  assert.match(end.out, /not compared, so nobody knows whether they changed: shop \(no access today\)/);
+});
+
+test("/gravity follows a folder without Git by its hashes, and work that isn't committed", async () => {
+  const p = await finished();
+  write(path.join(p.dir, "my-app"), { "src/rules.js": ["// New.", ...RULES], "src/limits.js": ["// Limits.", "export const MAX_BOOKS = 40;"], "docs/new.md": "# New\n\nNot in Git yet.\n" });
+  write(path.join(p.dir, "docs"), { "guide.md": DOCS["guide.md"].map((l) => l.replace("wss:", "ws:")), "faq.md": Array.from({ length: 300 }, (_, i) => `Question ${i}: ${"how do I pay for this book? ".repeat(8)}`) });
+  const plan = await p.bb("changes");
+  assert.match(plan.out, /app: [0-9a-f]{7} with uncommitted changes → [0-9a-f]{7} with uncommitted changes, 3 files \(1 new, 0 gone\)/);
+  assert.match(plan.out, /guide: other files → other files, 2 files \(1 new, 0 gone\)/);
+  p.state(updating);
+  const { shown } = await dealWith(p, (f) => (f === "decisions.md" ? void write(p.file("knowledgebase"), { [f]: p.read(`knowledgebase/${f}`).replace("At most 25", "At most 40") }) : "it says nothing about this"));
+  assert.match([...shown.values()].join(""), /, part 1 of 2[\s\S]*More for this page follows[\s\S]*, part 2 of 2/);
+  assert.match(p.read("knowledgebase/decisions.md"), /above 50\. \[app:src\/rules\.js#L10\]/);
+  // The old text was never in Git: the citation is looked at, not moved.
+  assert.match(shown.get("decisions.md"), /\* At most 25 books\.\n {2}\[app:src\/limits\.js#L2\] The file changed, and which lines isn't known\. The cited lines now:\n {4} {2}2\t.*40/);
+  assert.match(shown.get("decisions.md"), /\[guide:guide\.md#L3\] The file changed, and which lines isn't known/);
+  const end = await p.bb("finish");
+  assert.equal(end.code, 0, end.out);
+  assert.ok(JSON.parse(p.read(".bigbang/inventory/guide.json")).files["faq.md"]);
+  assert.match((await p.bb("changes")).out, /nothing in the sources that were compared/);
+});
+
+test("/gravity without the old commit compares whole files, and says how to get it", async () => {
+  const p = await finished();
+  p.commit({ "src/rules.js": ["// New.", ...RULES], "docs/new.md": "# New\n" });
+  const other = "a".repeat(40);
+  const receipt = JSON.parse(p.read(".bigbang/run.json"));
+  write(p.root, { ".bigbang/run.json": JSON.stringify({ ...receipt, revisions: { ...receipt.revisions, shop: other } }) });
+  const plan = await p.bb("changes");
+  assert.match(plan.out, new RegExp(`The old version isn't here[\\s\\S]*git -C ".*shop@main" fetch --depth 1 origin ${other}`));
+  assert.match(plan.out, /2 files \(1 new, 0 gone\)[\s\S]*operations\.md: 1 citation of changed lines or files/);
 });
 
 test("open shows a part of a file, and nothing outside the source", async () => {
@@ -931,8 +1213,9 @@ test("the code map is published with the run, and the pages say what was read an
 
   // /gravity makes a new map, keeps what is known about reading, and updates the blocks of the pages it wrote.
   write(p.repo, { "src/orders/refund.js": "export function refundOrder() { return 1; }\n" });
-  const state = { ...JSON.parse(p.read(".bigbang/state.json")), status: "updating", gravity: { started: "x", pages_written: ["components/shop.md"], summary: "Refunds." } };
-  write(p.root, { ".bigbang/state.json": JSON.stringify(state) });
+  p.commit({});
+  p.state({ status: "updating", gravity: { started: "x", summary: "Refunds." } });
+  await dealWith(p);
   const g = await p.bb("finish");
   assert.equal(g.code, 0, g.out);
   const after = Object.fromEntries(readMap(p.file(".bigbang")).files.map((f) => [f.file, f]));

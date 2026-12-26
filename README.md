@@ -320,10 +320,10 @@ projects/my-project/
 │   └── SKILL.md              the project assistant (also installed into your tool)
 └── .bigbang/                 what /gravity needs for incremental updates:
     ├── state.json            revisions of every source (and every repo of a collection) at the last run
-    ├── provenance.json       which source files each page was built from
+    ├── provenance.json       which source files each page cites
     ├── T0.last.yaml          the T0 as of the last run
     ├── code-map.jsonl        where things are in all of the code, so the assistant can find and open it
-    └── inventory/            file lists for local folders that aren't git repos, and pages read from wikis
+    └── inventory/            file lists for local folders outside git or with uncommitted changes, and pages read from wikis
 ```
 
 Commit the whole folder. Only `.bigbang/notes/` is git-ignored. Anyone who checks it out can use the assistant and run `/gravity`.

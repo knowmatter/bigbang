@@ -44,6 +44,17 @@ export function citationsOf(text) {
   return out;
 }
 
+// What a page keeps as it is: notes from people, the script's own tables, and code.
+const KEPT = "<!-- (?<block>human|bigbang:\\w+) -->[\\s\\S]*?<!-- \\/\\k<block> -->|^(?<indent>[ \\t]*)(?<fence>```|~~~)[\\s\\S]*?^\\k<indent>\\k<fence>.*$|`[^`\\n]*`";
+
+/** Replace citations by what change({id, path, from, to, raw}) returns; null keeps one as it is. */
+export function mapCitations(text, change) {
+  return text.replace(new RegExp(`${KEPT}|${CITES.source}`, "gm"), (m) => {
+    const c = m.startsWith("[") ? citationsOf(m)[0] : null;
+    return (c && change(c)) ?? m;
+  });
+}
+
 /** Does a dotted key exist in the T0? Keys may hold dots or spaces; conventions count from 1. */
 function hasKey(value, key) {
   if (key === "") return value !== undefined;
@@ -54,7 +65,7 @@ function hasKey(value, key) {
 
 /**
  * Check the pages themselves. With `sources`, citations are checked against the
- * files too. Returns [{page, message}].
+ * files too. Returns [{page, message, human}]: human = it is in a note that a person added.
  */
 export function checkPages({ kb, pages, sourceIds, t0, sources }) {
   const problems = [];
@@ -91,16 +102,18 @@ export function checkPages({ kb, pages, sourceIds, t0, sources }) {
     for (const [, link] of withoutCode(text).matchAll(/\]\(([^)#\s]+\.md)(?:#[^)]*)?\)/g)) {
       if (!/^\w+:/.test(link) && !fs.existsSync(path.resolve(path.dirname(file), decodeURI(link)))) add(`links to ${link}, which doesn't exist`);
     }
+    const own = text.replace(/<!-- human -->[\s\S]*?<!-- \/human -->/g, "");
     const seen = new Set();
     for (const c of citationsOf(text)) {
       if (seen.has(c.raw)) continue;
       seen.add(c.raw);
+      const add = (message) => problems.push(own.includes(c.raw) ? { page, message } : { page, human: true, message: `${message}. Somebody's own note says so: don't change it, tell the user` });
       if (c.id === "T0") {
         if (project && !hasKey(project, c.path)) add(`${c.raw}: the T0 has no "${c.path}". If this is about how bigbang is set up, leave it out and say it in your report`);
         continue;
       }
       if (!sourceIds.has(c.id)) { add(`${c.raw}: no source is called "${c.id}"`); continue; }
-      if (c.badRange) { add(`${c.raw}: write lines as #L10 or #L10-L20`); continue; }
+      if (c.badRange) { add(/-gone\]$/.test(c.raw) ? `${c.raw}: these lines are gone. Cite what says so now, or correct the statement` : `${c.raw}: write lines as #L10 or #L10-L20`); continue; }
       const l = listOf(c.id);
       if (!l) continue;
       const p = c.path.replace(/^\.\//, "").replace(/\/+$/, "") || ".";
@@ -245,14 +258,23 @@ export function checkManifest({ kb, pages, only = null, write = true }) {
 }
 
 const lf = (s) => s.replace(/\r\n/g, "\n").trim();
+const inHtml = (text) => lf(text.replace(/<\/script/gi, "<\\/script"));
+const htmlOf = (kb, page) => path.join(kb, "html", page.replace(/\.md$/, ".html"));
+
+/** The script changed a page: put the new text into its HTML page too, which holds the page as it is. */
+export function syncHtml(kb, page, before) {
+  if (!isFile(htmlOf(kb, page))) return;
+  const html = lf(fs.readFileSync(htmlOf(kb, page), "utf8"));
+  if (html.includes(inHtml(before))) writeText(htmlOf(kb, page), html.replace(inHtml(before), () => inHtml(fs.readFileSync(path.join(kb, page), "utf8"))) + "\n");
+}
 
 /** Every page has an HTML page that holds its current text. */
 export function checkHtml({ kb, pages }) {
   const problems = [];
   for (const [page, { text }] of pages) {
-    const file = path.join(kb, "html", page.replace(/\.md$/, ".html"));
+    const file = htmlOf(kb, page);
     if (!isFile(file)) problems.push({ page: `html/${page.replace(/\.md$/, ".html")}`, message: "doesn't exist" });
-    else if (!lf(fs.readFileSync(file, "utf8")).includes(lf(text.replace(/<\/script/gi, "<\\/script")))) problems.push({ page: `html/${page.replace(/\.md$/, ".html")}`, message: `doesn't hold the current text of ${page}. Build it again` });
+    else if (!lf(fs.readFileSync(file, "utf8")).includes(inHtml(text))) problems.push({ page: `html/${page.replace(/\.md$/, ".html")}`, message: `doesn't hold the current text of ${page}. Build it again` });
   }
   return problems;
 }

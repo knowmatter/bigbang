@@ -150,7 +150,7 @@ The same approach applies to any docs source too big to read whole: a large docs
 
 Use SHA-256 over the sorted list of `relative/path:<sha256 of file>` lines for every file left after the excludes, read or not. Use `sha256sum`, `shasum -a 256`, `certutil -hashfile` or `Get-FileHash`, whichever exists. If no hashing tool exists, use the newest modification time plus the file count, and note that in `state.json`.
 
-Also record per-file hashes for the files you cite, because gravity needs them (see `provenance.json` in `knowledgebase.md`).
+The hashes of single files are recorded by `<bb> finish` (`provenance.json` and `inventory/` in `knowledgebase.md`).
 
 ## Survey checklist
 
