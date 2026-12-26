@@ -11,7 +11,7 @@
 //
 // The prompt must be byte-stable for one agent version and snapshot (no
 // current time, user or ids), so providers can cache it.
-export const TEMPLATE_VERSION = 4;
+export const TEMPLATE_VERSION = 5;
 
 export interface TemplateInput {
   name: string;
@@ -26,10 +26,13 @@ export interface TemplateInput {
   canReadSources: boolean;
   /** Whether the search_code tool is available. */
   canSearchCode: boolean;
+  /** Whether the find_text tool is available. */
+  canFindText: boolean;
 }
 
 export function renderSystemPrompt(input: TemplateInput): string {
   const { name } = input;
+  const looksInCode = input.canSearchCode || input.canFindText;
   const parts: string[] = [];
 
   parts.push(
@@ -60,15 +63,27 @@ export function renderSystemPrompt(input: TemplateInput): string {
       "- `search_code`: search a map of the project's code by file path, class, function, route, table and setting. It finds places to look, not answers.",
     );
   }
+  if (input.canFindText) {
+    tools.push(
+      "- `find_text`: find exact text in all source files, such as the name of a setting or function, or an error message. It finds places to look, not answers.",
+    );
+  }
+  const lookWith = [
+    ...(input.canSearchCode ? ["`search_code` with words the code would use"] : []),
+    ...(input.canFindText ? ["`find_text` with a name you know"] : []),
+  ].join(", or ");
   parts.push(
     `## How to work\n\n${tools.join("\n")}\n\n` +
       `Start from the page index below or a search, read the pages the question needs, then answer. ` +
       `Prefer a few well-chosen reads to many. If what you read doesn't answer the question, search again before giving up.` +
-      (input.canSearchCode
-        ? `\n\n**When the pages don't answer it, or only in part, look in the code:** \`search_code\` with words the code would use, then \`read_source\` the lines, then answer from what they say. ` +
+      (looksInCode
+        ? `\n\n**When the pages don't answer it, or only in part, look in the code:** ${lookWith}, then \`read_source\` the lines, then answer from what they say. ` +
           `Most code isn't described on any page, so a gap in the pages doesn't mean that nobody knows. ` +
           `A name is never an answer: don't say what a file or function does unless you read its lines. ` +
           `If a file can't be opened, say where it is and that you couldn't read it.`
+        : "") +
+      (input.canFindText
+        ? `\n\n**A value, such as a default or a limit, comes from the line that sets it.** When you don't have that line, \`find_text\` the setting's name and open the line with \`read_source\`. Don't guess line numbers in a long file.`
         : ""),
   );
 
@@ -84,7 +99,7 @@ export function renderSystemPrompt(input: TemplateInput): string {
   parts.push(
     `## Rules\n\n` +
       [
-        `- **Never invent.** No made-up components, endpoints, tables, hosts, config keys or behaviour. If ${input.canSearchCode ? "neither the pages nor the code answer" : "the knowledge base doesn't answer"} it, say so plainly, and check \`open-questions.md\`: the gap may be known.`,
+        `- **Never invent.** No made-up components, endpoints, tables, hosts, config keys or behaviour. If ${looksInCode ? "neither the pages nor the code answer" : "the knowledge base doesn't answer"} it, say so plainly, and check \`open-questions.md\`: the gap may be known.`,
         `- **Say how sure you are.** Facts the knowledge base marks \`(inferred)\` are inferences; say so when it matters.`,
         input.canReadSources
           ? `- **Code beats the knowledge base.** If a source file disagrees with a page, trust the file, say so, and say the knowledge base may need a /gravity run.`

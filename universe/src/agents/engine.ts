@@ -34,6 +34,10 @@ import { createTools } from "./tools.js";
 export const MAX_QUESTION_CHARS = 8000;
 const MAX_OUTPUT_TOKENS = 8000;
 const TITLE_CHARS = 80;
+/** Said before the last step. The person never sees it. */
+const LAST_STEP =
+  "You can't look anything up anymore. Answer the question now from what you read, with citations. " +
+  "Say plainly what you couldn't find out, and where you would look next.";
 
 export interface EngineLimits {
   maxSteps: number;
@@ -136,6 +140,7 @@ export class AgentEngine {
     const evidence = new EvidenceRecord(conversations.evidence(conversationId));
     const readsSources = canReadSources(version, this.deps.sources ?? null);
     const searchesCode = readsSources && canSearchCode(version, kb);
+    const findsText = readsSources && canFindText(version);
     const sourceRefs = new Map(sourcesOf(kb.context()).map((s) => [s.id, s]));
     const tools = createTools({
       kb,
@@ -151,6 +156,9 @@ export class AgentEngine {
       ...(readsSources
         ? { readSource: (id: string, request: { path: string; startLine?: number; endLine?: number }) => this.deps.sources!.read(sourceRefs.get(id)!, request) }
         : {}),
+      ...(findsText
+        ? { findText: (id: string, request: { text: string; path?: string }) => this.deps.sources!.find(sourceRefs.get(id)!, request) }
+        : {}),
     });
 
     const timeout = AbortSignal.timeout(limits.requestTimeoutMs);
@@ -159,10 +167,16 @@ export class AgentEngine {
 
     const result = streamText({
       model: resolved.model,
-      system: systemPrompt(agent, version, kb, readsSources, searchesCode),
+      system: systemPrompt(agent, version, kb, { readsSources, searchesCode, findsText }),
       messages: await convertToModelMessages([...history, userMessage]),
       tools,
       stopWhen: isStepCount(limits.maxSteps),
+      // The last step may only write: a person who asked always gets what was found.
+      // The tools stay in the request, so providers can still use their cache.
+      prepareStep: ({ stepNumber, messages }) =>
+        stepNumber > 0 && stepNumber === limits.maxSteps - 1
+          ? { toolChoice: "none", messages: [...messages, { role: "user", content: LAST_STEP }] }
+          : undefined,
       maxOutputTokens: MAX_OUTPUT_TOKENS,
       abortSignal,
       providerOptions: resolved.providerOptions,
@@ -216,8 +230,8 @@ export class AgentEngine {
           );
           writer.write({ type: "data-citations", data: checked });
 
-          const last = steps.at(-1);
-          const hitLimit = steps.length >= limits.maxSteps && last?.finishReason === "tool-calls";
+          // "limit": the agent was told to answer from what it had, which may be less than it wanted.
+          const hitLimit = steps.length >= limits.maxSteps;
           finish(hitLimit ? "limit" : "ok", null, usageOf(usage), steps.length);
         } catch (err) {
           finish(abortSignal.aborted ? "aborted" : "error", errorText(err));
@@ -278,7 +292,17 @@ function canSearchCode(version: AgentVersion, kb: ProjectKnowledge): boolean {
   return version.templateVersion >= 4 && kb.hasCodeMap();
 }
 
-function systemPrompt(agent: Agent, version: AgentVersion, kb: ProjectKnowledge, readsSources: boolean, searchesCode: boolean): string {
+/** Whether it finds text in the source files: from template v5 on. This needs no map. */
+function canFindText(version: AgentVersion): boolean {
+  return version.templateVersion >= 5;
+}
+
+function systemPrompt(
+  agent: Agent,
+  version: AgentVersion,
+  kb: ProjectKnowledge,
+  can: { readsSources: boolean; searchesCode: boolean; findsText: boolean },
+): string {
   const ctx = kb.context();
   return renderSystemPrompt({
     name: ctx.name,
@@ -287,8 +311,9 @@ function systemPrompt(agent: Agent, version: AgentVersion, kb: ProjectKnowledge,
     generated: ctx.freshness.generated,
     sources: ctx.freshness.sources.map((s) => ({ id: s.id, revision: s.revision })),
     pages: kb.listPages().map((p) => ({ path: p.path, title: p.title, summary: p.summary })),
-    canReadSources: readsSources,
-    canSearchCode: searchesCode,
+    canReadSources: can.readsSources,
+    canSearchCode: can.searchesCode,
+    canFindText: can.findsText,
   });
 }
 

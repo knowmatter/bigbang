@@ -382,16 +382,21 @@ function AssistantMessage({
   // Steps after the last text are still running while the answer streams.
   flushActivity("end", streaming);
 
-  const unverified = checked?.filter((c) => !c.verified).length ?? 0;
+  const unread = checked?.filter((c) => !c.verified).length ?? 0;
+  const empty = !streaming && checked !== undefined && !textOf(message).trim();
   return (
     <AgentRow agent={agent}>
       <div className="space-y-3 text-[15px] leading-7">
         {blocks}
         {streaming && blocks.length === 0 && <TypingDots />}
-        {unverified > 0 && (
+        {empty && (
+          <p className="text-zinc-500">The agent stopped without an answer. Ask again, and name what you're looking for more precisely if you can.</p>
+        )}
+        {checked && checked.length > 0 && (
           <p className="text-xs text-zinc-400">
-            {unverified === 1 ? "1 citation" : `${unverified} citations`} couldn't be verified: the agent didn't read what it cited. Treat those
-            statements with care.
+            {unread < checked.length && "Sources show what the agent read, not that the answer is right. "}
+            {unread > 0 &&
+              `${unread === 1 ? "1 source is" : `${unread} sources are`} crossed out: the agent didn't read what it cited. Treat those statements with care.`}
           </p>
         )}
         {!streaming && checked && (

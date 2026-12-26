@@ -1,10 +1,14 @@
-// Reading the projects' source code, for the read_source tool.
+// Reading and searching the projects' source code, for the read_source and
+// find_text tools.
 //
-// Universe keeps its own cache of each source repo: a bare, partial clone
-// (`--bare --filter=blob:none`), so there is no working tree, nothing from a
-// repo is ever run, and file contents are fetched only when read. Files are
-// read with `git cat-file` at the exact revision the knowledge base was built
-// from, so the agent sees the code its knowledge describes.
+// Universe keeps its own bare copy of each source repo, so there is no working
+// tree and nothing from a repo is ever run. A copy holds every file of the
+// revisions the knowledge bases were built from, and no history: files are read
+// (`git cat-file`) and searched (`git grep`) at exactly that revision, so the
+// agent sees the code its knowledge describes. When a git host won't give out
+// a single revision, or it takes too long, the copy is a partial clone instead
+// (`--filter=blob:none`): it fetches each file when it's read, and can't be
+// searched.
 //
 // Hardening:
 // - git runs through execFile with an argument list, never a shell, and
@@ -31,6 +35,21 @@ export const MAX_LINES = 400;
 const MAX_TEXT_CHARS = 40_000;
 const FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
 
+export const MIN_FIND_CHARS = 3;
+/** At most this many files with matches from one source; the agent narrows a search that finds more. */
+export const MAX_FOUND_FILES = 32;
+export const MAX_FOUND_LINES = 5;
+const MAX_FOUND_CHARS = 240;
+const FIND_AT_ONCE = 8;
+/** Set in the git config of a copy that holds all files. */
+const FULL_COPY = "universe.full";
+/** Longer lines are generated or packed, and too long for the redaction rules. */
+const MAX_SEARCHED_LINE = 20_000;
+// Tests repeat a name often without saying what it means. Mirrors TEST in
+// skills/bigbang/scripts/lib/files.mjs.
+const TEST =
+  /(^|\/)(tests?|__tests__|__mocks__|__snapshots__|spec|specs|e2e|fixtures|testdata|test-[\w-]+)\/|[._-](test|tests|spec|e2e)\.\w+$|(^|\/)(test_[^/]*|conftest)\.py$|(Test|Tests|IT)\.(java|kt|cs)$/;
+
 /** Runs git with an argument list. Throws GitError when git fails. */
 export type GitRunner = (
   args: readonly string[],
@@ -41,6 +60,8 @@ export class GitError extends Error {
   constructor(
     message: string,
     readonly timedOut: boolean,
+    /** git's exit code, when it ended by itself. */
+    readonly exitCode: number | null = null,
   ) {
     super(message);
   }
@@ -56,7 +77,7 @@ export const execGit: GitRunner = (args, { env, timeoutMs, maxBytes }) =>
         if (!err) return resolve(stdout);
         const timedOut = (err as { killed?: boolean }).killed === true;
         const detail = stderr.toString("utf8").trim().split("\n").at(-1) ?? "";
-        reject(new GitError(timedOut ? "git took too long" : detail || err.message, timedOut));
+        reject(new GitError(timedOut ? "git took too long" : detail || err.message, timedOut, typeof err.code === "number" ? err.code : null));
       },
     );
   });
@@ -86,8 +107,24 @@ export interface SourceFile {
 
 export type SourceReadResult = { ok: true; file: SourceFile } | { ok: false; reason: string };
 
+export interface FoundFile {
+  sourceId: string;
+  path: string;
+  test: boolean;
+  /** The first matching lines, each prefixed with its number: "61| …". */
+  lines: string[];
+  /** How many lines match in all. */
+  total: number;
+}
+
+/** `more`: other files match too. */
+export type SourceFindResult = { ok: true; files: FoundFile[]; more: boolean } | { ok: false; reason: string };
+
+/** Which files a copy holds: all of its revisions' files, or only the ones read so far. */
+type CopyKind = "full" | "partial";
+
 export interface SourceReaderOptions {
-  /** Where the bare clones live, e.g. <data dir>/sources. */
+  /** Where the bare copies live, e.g. <data dir>/sources. */
   cacheDir: string;
   /** HOME for git: a mounted folder with credentials (a .gitconfig credential helper, .ssh). Null: an empty one. */
   gitHome: string | null;
@@ -117,6 +154,8 @@ export class SourceReader {
   private readonly inFlight = new Map<string, Promise<void>>();
   /** Recent failures, by cache folder, so a broken remote isn't retried on every read. */
   private readonly failures = new Map<string, { at: number; reason: string }>();
+  /** What kind of copy each cache folder holds, once known. */
+  private readonly copies = new Map<string, CopyKind>();
 
   constructor(private readonly options: SourceReaderOptions) {
     this.git = options.git ?? execGit;
@@ -139,21 +178,127 @@ export class SourceReader {
     const excludedBy = new Excludes(source.excludes).match(filePath);
     if (excludedBy) return fail(`${filePath} is never read (it matches ${excludedBy}): files like it can hold secrets or aren't source code.`);
 
-    const remote = this.remoteFor(source);
-    if (typeof remote === "string") return fail(remote);
-    const revision = source.revision;
-    if (!revision || !isRevision(revision)) return fail(`the revision of ${source.id} isn't known, so its code can't be read.`);
-
-    const ready = await withDeadline(this.ensure(remote, revision), this.readTimeoutMs);
-    if (ready === "timeout") return fail(`${source.id} is still being fetched. Try again in a minute, or answer from the knowledge base.`);
-    if (ready instanceof Error) return fail(`${source.id} couldn't be fetched (${ready.message}). Answer from the knowledge base.`);
-
+    const copy = await this.open(source);
+    if ("reason" in copy) return fail(copy.reason);
     try {
-      return await this.readFile(remote, source, revision, filePath, request);
+      return await this.readFile(copy.remote, source, copy.revision, filePath, request);
     } catch (err) {
       this.options.logError?.(err);
       return fail(`reading ${filePath} failed${err instanceof GitError && err.timedOut ? " (it took too long)" : ""}.`);
     }
+  }
+
+  /**
+   * Finds `text` in the source's files, as it stands and in upper or lower
+   * case, in all files or under one path. Every file returned was loaded and
+   * redacted first, and matches in what an agent may see: a search can't
+   * reveal a secret, nor confirm a guess at one.
+   */
+  async find(source: SourceRef, request: { text: string; path?: string }): Promise<SourceFindResult> {
+    const { text } = request;
+    if (text.trim().length < MIN_FIND_CHARS) return fail(`give at least ${MIN_FIND_CHARS} characters to look for.`);
+    if (/[\u0000-\u0008\u000a-\u001f]/.test(text)) return fail("give text from a single line.");
+    const under = request.path === undefined ? null : normalizePath(request.path);
+    if (under !== null && typeof under !== "string") return fail(under.reason);
+
+    const copy = await this.open(source);
+    if ("reason" in copy) return fail(copy.reason);
+    const { remote, revision } = copy;
+    if (this.copies.get(remote.dir) !== "full") {
+      return fail(`${source.id} can't be searched, because its git host only gave out files one by one. Its files can be read with read_source.`);
+    }
+
+    try {
+      const candidates = await this.grep(remote, revision, text, under);
+      const excludes = new Excludes(source.excludes);
+      const allowed = candidates.filter((p) => !excludes.match(p));
+      const ordered = [...allowed.filter((p) => !TEST.test(p)), ...allowed.filter((p) => TEST.test(p))];
+
+      const files: FoundFile[] = [];
+      let next = 0;
+      while (next < ordered.length && files.length < MAX_FOUND_FILES) {
+        const batch = ordered.slice(next, (next += FIND_AT_ONCE));
+        const found = await Promise.all(batch.map((p) => this.matchesIn(remote, source, revision, p, text)));
+        files.push(...found.filter((f) => f !== null));
+      }
+      const more = files.length > MAX_FOUND_FILES || next < ordered.length;
+      return { ok: true, files: files.slice(0, MAX_FOUND_FILES), more };
+    } catch (err) {
+      this.options.logError?.(err);
+      return fail(`searching ${source.id} failed or found too much. Look for a longer text, or give a path.`);
+    }
+  }
+
+  /** The files at `revision` that hold `text`, by path. */
+  private async grep(remote: Remote, revision: string, text: string, under: string | null): Promise<string[]> {
+    const args = ["--literal-pathspecs", "-C", remote.dir, "grep", "-l", "-z", "-I", "-i", "-F", "--full-name", "-e", text, revision, "--"];
+    try {
+      const out = await this.git(under ? [...args, under] : args, { env: this.env, timeoutMs: this.readTimeoutMs, maxBytes: 8 * 1024 * 1024 });
+      // "<revision>:<path>", each ended by a NUL.
+      return out.toString("utf8").split("\0").filter(Boolean).map((p) => p.slice(revision.length + 1));
+    } catch (err) {
+      if (err instanceof GitError && err.exitCode === 1) return []; // nothing found
+      throw err;
+    }
+  }
+
+  private async matchesIn(remote: Remote, source: SourceRef, revision: string, filePath: string, text: string): Promise<FoundFile | null> {
+    const lines = await this.load(remote, source, revision, filePath);
+    if (!Array.isArray(lines)) return null;
+    const wanted = text.toLowerCase();
+    const shown: string[] = [];
+    let total = 0;
+    lines.forEach((line, i) => {
+      const at = line.length > MAX_SEARCHED_LINE ? -1 : line.toLowerCase().indexOf(wanted);
+      if (at === -1) return;
+      total++;
+      if (shown.length < MAX_FOUND_LINES) shown.push(`${i + 1}| ${excerpt(line, at, wanted.length)}`);
+    });
+    return total ? { sourceId: source.id, path: filePath, test: TEST.test(filePath), lines: shown, total } : null;
+  }
+
+  /** Gets a source ready to read at its revision, or says why it can't be. */
+  private async open(source: SourceRef): Promise<{ remote: Remote; revision: string } | { reason: string }> {
+    const remote = this.remoteFor(source);
+    if (typeof remote === "string") return { reason: remote };
+    const revision = source.revision;
+    if (!revision || !isRevision(revision)) return { reason: `the revision of ${source.id} isn't known, so its code can't be read.` };
+
+    const ready = await withDeadline(this.ensure(remote, revision), this.readTimeoutMs);
+    if (ready === "timeout") return { reason: `${source.id} is still being fetched. Try again in a minute, or answer from the knowledge base.` };
+    if (ready instanceof Error) return { reason: `${source.id} couldn't be fetched (${ready.message}). Answer from the knowledge base.` };
+    return { remote, revision };
+  }
+
+  /** A file's lines with secrets removed, or why it can't be shown. The path must have passed the excludes. */
+  private async load(remote: Remote, source: SourceRef, revision: string, filePath: string): Promise<string[] | { reason: string }> {
+    const run = (args: string[], maxBytes = 64 * 1024) =>
+      this.git(["-C", remote.dir, ...args], { env: this.env, timeoutMs: this.readTimeoutMs, maxBytes });
+
+    // "<mode> <type> <object> <size>\t<path>", or nothing when there's no such path.
+    const entry = (await run(["ls-tree", "-z", "-l", "--full-tree", revision, "--", filePath])).toString("utf8").split("\0")[0] ?? "";
+    const m = entry.match(/^(\d+) (\w+) ([0-9a-f]+) +(\d+|-)\t/);
+    if (!m) return { reason: `there's no ${filePath} in ${source.id} at ${revision.slice(0, 12)}.` };
+    const [, mode, type, object, size] = m as unknown as [string, string, string, string, string];
+    if (mode === "120000") return { reason: `${filePath} is a symbolic link; links aren't followed.` };
+    if (type === "tree") {
+      const names = (await run(["ls-tree", "-z", "--name-only", revision, "--", `${filePath}/`]))
+        .toString("utf8")
+        .split("\0")
+        .filter(Boolean)
+        .map((n) => n.slice(filePath.length + 1));
+      return { reason: `${filePath} is a folder. It holds: ${names.slice(0, 100).join(", ")}${names.length > 100 ? ", …" : ""}` };
+    }
+    if (type !== "blob") return { reason: `${filePath} isn't a file (it's a ${type}).` };
+
+    if (Number(size) > MAX_FILE_BYTES) return { reason: `${filePath} is too large to read (${Math.round(Number(size) / 1024)} KB).` };
+    const content = await run(["cat-file", "blob", object], MAX_FILE_BYTES + 1024);
+    if (content.subarray(0, 8000).includes(0)) return { reason: `${filePath} is a binary file.` };
+
+    // All lines, not only the ones asked for: a private key can start above them.
+    const lines = redactLines(content.toString("utf8").replace(/\r\n/g, "\n").split("\n"));
+    if (lines.at(-1) === "") lines.pop();
+    return lines;
   }
 
   private async readFile(
@@ -163,33 +308,8 @@ export class SourceReader {
     filePath: string,
     request: { startLine?: number; endLine?: number },
   ): Promise<SourceReadResult> {
-    const run = (args: string[], maxBytes = 64 * 1024) =>
-      this.git(["-C", remote.dir, ...args], { env: this.env, timeoutMs: this.readTimeoutMs, maxBytes });
-
-    // "<mode> <type> <object>\t<path>", or nothing when there's no such path.
-    const entry = (await run(["ls-tree", "-z", "--full-tree", revision, "--", filePath])).toString("utf8").split("\0")[0] ?? "";
-    const m = entry.match(/^(\d+) (\w+) ([0-9a-f]+)\t/);
-    if (!m) return fail(`there's no ${filePath} in ${source.id} at ${revision.slice(0, 12)}.`);
-    const [, mode, type, object] = m as unknown as [string, string, string, string];
-    if (mode === "120000") return fail(`${filePath} is a symbolic link; links aren't followed.`);
-    if (type === "tree") {
-      const names = (await run(["ls-tree", "-z", "--name-only", revision, "--", `${filePath}/`]))
-        .toString("utf8")
-        .split("\0")
-        .filter(Boolean)
-        .map((n) => n.slice(filePath.length + 1));
-      return fail(`${filePath} is a folder. It holds: ${names.slice(0, 100).join(", ")}${names.length > 100 ? ", …" : ""}`);
-    }
-    if (type !== "blob") return fail(`${filePath} isn't a file (it's a ${type}).`);
-
-    const size = Number((await run(["cat-file", "-s", object])).toString("utf8").trim());
-    if (size > MAX_FILE_BYTES) return fail(`${filePath} is too large to read (${Math.round(size / 1024)} KB).`);
-    const content = await run(["cat-file", "blob", object], MAX_FILE_BYTES + 1024);
-    if (content.subarray(0, 8000).includes(0)) return fail(`${filePath} is a binary file.`);
-
-    // All lines, not only the ones asked for: a private key can start above them.
-    const lines = redactLines(content.toString("utf8").replace(/\r\n/g, "\n").split("\n"));
-    if (lines.at(-1) === "") lines.pop();
+    const lines = await this.load(remote, source, revision, filePath);
+    if (!Array.isArray(lines)) return fail(lines.reason);
     const total = lines.length;
     const start = Math.max(1, request.startLine ?? 1);
     if (start > Math.max(total, 1)) return fail(`${filePath} has only ${total} lines.`);
@@ -237,7 +357,7 @@ export class SourceReader {
     return { url: remote.url, host: remote.host, dir: path.join(this.options.cacheDir, ...remote.cachePath) };
   }
 
-  /** Makes sure the cache has `revision`: clones on first use, fetches when the revision is new. */
+  /** Makes sure the cache has `revision`: makes the copy on first use, fetches when the revision is new. */
   private ensure(remote: Remote, revision: string): Promise<void> {
     const key = remote.dir;
     const failed = this.failures.get(key);
@@ -265,22 +385,64 @@ export class SourceReader {
   }
 
   private async fetchRevision(remote: Remote, revision: string): Promise<void> {
-    const opts = { env: this.env, timeoutMs: this.cloneTimeoutMs, maxBytes: 1024 * 1024 };
+    const { dir } = remote;
     mkdirSync(this.home, { recursive: true });
-    if (!existsSync(remote.dir)) {
-      // Clone next to the final folder, then move it into place: a failed clone leaves nothing half-made.
-      mkdirSync(path.dirname(remote.dir), { recursive: true });
-      const temp = `${remote.dir}.tmp-${process.pid}-${Date.now()}`;
+    const kind = this.copies.get(dir) ?? ((await this.isFullCopy(dir)) ? "full" : null);
+    if (!kind) return this.makeCopy(remote, revision);
+    this.copies.set(dir, kind);
+    if (await this.hasCommit(dir, revision)) return;
+    await this.fetchInto(dir, remote.url, revision, kind);
+    if (!(await this.hasCommit(dir, revision))) throw new GitError(`revision ${revision.slice(0, 12)} isn't in the repository`, false);
+  }
+
+  /**
+   * Makes the copy next to its final folder, then moves it into place: a failed
+   * one leaves nothing half-made. A partial clone from before is replaced, or
+   * kept when that doesn't work now: each start of universe tries once.
+   */
+  private async makeCopy(remote: Remote, revision: string): Promise<void> {
+    const { dir, url } = remote;
+    mkdirSync(path.dirname(dir), { recursive: true });
+    const attempt = async (kind: CopyKind) => {
+      const temp = `${dir}.tmp-${process.pid}-${Date.now()}`;
+      const opts = { env: this.env, timeoutMs: this.cloneTimeoutMs, maxBytes: 1024 * 1024 };
       try {
-        await this.git(["clone", "--bare", "--filter=blob:none", "--no-tags", "--quiet", "--", remote.url, temp], opts);
-        renameSync(temp, remote.dir);
+        if (kind === "full") await this.git(["init", "--bare", "--quiet", "--", temp], opts);
+        else await this.git(["clone", "--bare", "--filter=blob:none", "--no-tags", "--quiet", "--", url, temp], opts);
+        if (kind === "full" || !(await this.hasCommit(temp, revision))) await this.fetchInto(temp, url, revision, kind);
+        if (!(await this.hasCommit(temp, revision))) throw new GitError(`revision ${revision.slice(0, 12)} isn't in the repository`, false);
+        if (kind === "full") await this.git(["-C", temp, "config", FULL_COPY, "true"], opts);
+        rmSync(dir, { recursive: true, force: true });
+        renameSync(temp, dir);
+        this.copies.set(dir, kind);
       } finally {
         rmSync(temp, { recursive: true, force: true });
       }
+    };
+    try {
+      await attempt("full");
+    } catch (err) {
+      this.options.logError?.(err);
+      if (existsSync(dir) && (await this.hasCommit(dir, revision))) this.copies.set(dir, "partial");
+      else await attempt("partial");
     }
-    if (await this.hasCommit(remote.dir, revision)) return;
-    await this.git(["-C", remote.dir, "fetch", "--quiet", "--no-tags", "--filter=blob:none", "origin", revision], opts);
-    if (!(await this.hasCommit(remote.dir, revision))) throw new GitError(`revision ${revision.slice(0, 12)} isn't in the repository`, false);
+  }
+
+  /** Fetches one revision: with all its files and no history, or only its list of files. */
+  private async fetchInto(dir: string, url: string, revision: string, kind: CopyKind): Promise<void> {
+    // The ref keeps git's own clean-up from removing the revision.
+    const what = kind === "full" ? ["--depth=1", "--", url, `+${revision}:refs/universe/${revision}`] : ["--filter=blob:none", "origin", revision];
+    await this.git(["-C", dir, "fetch", "--quiet", "--no-tags", ...what], { env: this.env, timeoutMs: this.cloneTimeoutMs, maxBytes: 1024 * 1024 });
+  }
+
+  private async isFullCopy(dir: string): Promise<boolean> {
+    if (!existsSync(dir)) return false;
+    try {
+      const out = await this.git(["-C", dir, "config", "--get", FULL_COPY], { env: this.env, timeoutMs: this.readTimeoutMs, maxBytes: 1024 });
+      return out.toString("utf8").trim() === "true";
+    } catch {
+      return false;
+    }
   }
 
   private async hasCommit(dir: string, revision: string): Promise<boolean> {
@@ -304,8 +466,16 @@ export function sourcesOf(context: ProjectContext): SourceRef[] {
   }));
 }
 
-function fail(reason: string): SourceReadResult {
+function fail(reason: string): { ok: false; reason: string } {
   return { ok: false, reason };
+}
+
+/** The part of a line around a match. */
+function excerpt(line: string, at: number, length: number): string {
+  if (line.length <= MAX_FOUND_CHARS) return line.trim();
+  const start = Math.max(0, at - Math.max(0, Math.floor((MAX_FOUND_CHARS - length) / 2)));
+  const end = Math.min(line.length, start + MAX_FOUND_CHARS);
+  return `${start > 0 ? "…" : ""}${line.slice(start, end).trim()}${end < line.length ? "…" : ""}`;
 }
 
 function isRevision(revision: string): boolean {

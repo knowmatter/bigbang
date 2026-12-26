@@ -55,6 +55,7 @@ describe("toolActivity", () => {
     );
     expect(toolActivity("read_source", { source: "shop", path: "src/pay.js" })).toBe("Read the code in shop: src/pay.js");
     expect(toolActivity("search_code", { query: "refund" })).toBe("Searched the code for “refund”");
+    expect(toolActivity("find_text", { text: "pay.timeout" })).toBe("Looked for “pay.timeout” in the source files");
     expect(toolActivity("list_pages", {})).toBe("Listed the pages");
     expect(toolActivity("search_kb", undefined)).toBe("Searching the knowledge base");
   });

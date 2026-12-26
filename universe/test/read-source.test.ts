@@ -21,6 +21,7 @@ beforeAll(() => {
   const work = path.join(tmp, "repo");
   mkdirSync(path.join(work, "src"), { recursive: true });
   writeFileSync(path.join(work, "src/charge.js"), Array.from({ length: 120 }, (_, i) => `// line ${i + 1}`).join("\n") + "\n");
+  writeFileSync(path.join(work, "src/settings.js"), 'export const retries = setting("pay.retries", 4);\n');
   writeFileSync(path.join(work, ".env"), "KEY=secret\n");
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: work, encoding: "utf8" }).trim();
@@ -91,5 +92,52 @@ describe("read_source", () => {
       { tool: "read_source", refs_json: "[]", ok: 1 },
       { tool: "read_source", refs_json: "[]", ok: 1 },
     ]);
+  });
+});
+
+describe("find_text", () => {
+  it("finds a setting's name in any file, without a map of the code", async () => {
+    setup([
+      { tools: [{ name: "find_text", input: { text: "PAY.retries" } }] },
+      { tools: [{ name: "find_text", input: { text: "pay.retries", source: "elsewhere" } }] },
+      { tools: [{ name: "find_text", input: { text: "no such text" } }] },
+      { text: "It tries 4 times [src:shop:src/settings.js#L1]." },
+      { tools: [{ name: "read_source", input: { source: "shop", path: "src/settings.js" } }] },
+      { text: "It tries 4 times [src:shop:src/settings.js#L1]." },
+    ]);
+    const chunks = await ask("How often is a payment tried?");
+    const outputs = chunks.filter((c) => c.type === "tool-output-available").map((c) => c.output as Record<string, unknown>);
+    expect(outputs[0]).toMatchObject({
+      files: [{ source: "shop", path: "src/settings.js", lines: ['1| export const retries = setting("pay.retries", 4);'] }],
+      note: expect.stringMatching(/Open the lines with read_source/),
+    });
+    expect(outputs[1]!.unavailable).toMatch(/There's no source "elsewhere"/);
+    expect(outputs[2]).toMatchObject({ files: [], note: expect.stringMatching(/No file that was searched has this text/) });
+
+    // A line found is no evidence; the same line read is.
+    const verified = (all: typeof chunks) =>
+      (all.find((c) => c.type === "data-citations")!.data as { verified: boolean; reason?: string }[]).map((c) => [c.verified, c.reason]);
+    expect(verified(chunks)).toEqual([[false, "not_retrieved"]]);
+    expect(universe.db.$client.prepare("SELECT count(*) AS n FROM evidence").get()).toEqual({ n: 0 });
+    expect(verified(await ask("Are you sure?"))).toEqual([[true, undefined]]);
+  });
+
+  it("isn't offered to conversations of an older agent version", async () => {
+    const model = setup([{ text: "Hi." }, { text: "Hi." }]);
+    const offered = (n: number) => (model.doStreamCalls[n]!.tools ?? []).map((t) => t.name);
+    await ask("Hi?");
+    expect(offered(0)).toContain("find_text");
+    universe.db.$client.prepare("UPDATE agent_versions SET template_version = 4").run();
+    await ask("Hi?");
+    expect(offered(1)).toContain("read_source");
+    expect(offered(1)).not.toContain("find_text");
+  });
+
+  it("says which sources it couldn't search", async () => {
+    setup([{ tools: [{ name: "find_text", input: { text: "pay.retries" } }] }, { text: "Hm." }]);
+    universe.db.$client.prepare("UPDATE snapshots SET state_json = replace(state_json, '\"kind\":\"git\"', '\"kind\":\"wiki\"')").run();
+    const output = (await ask("How often?")).find((c) => c.type === "tool-output-available")!.output as { files: unknown[]; notSearched: { source: string; reason: string }[] };
+    expect(output.files).toEqual([]);
+    expect(output.notSearched).toEqual([{ source: "shop", reason: expect.stringMatching(/isn't a git repository/) }]);
   });
 });

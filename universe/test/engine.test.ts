@@ -10,7 +10,7 @@ import { answerText, readChunks, resolverFor, scriptedModel, type ScriptStep } f
 let universe: Universe;
 afterEach(() => universe?.close());
 
-function setup(script: ScriptStep[], env: Record<string, string> = {}, options: { repeatLast?: boolean } = {}) {
+function setup(script: ScriptStep[], env: Record<string, string> = {}, options: { repeatLast?: boolean; withoutTools?: string } = {}) {
   const model = scriptedModel(script, options);
   const resolveModel = resolverFor(model);
   universe = createUniverse(testConfig(env), { version: "test", databaseFile: ":memory:", resolveModel, logError: () => {} });
@@ -130,10 +130,32 @@ describe("POST /api/chat", () => {
     ]);
   });
 
-  it("stops at the step limit and says so in the run", async () => {
-    setup([{ tools: [{ name: "list_pages", input: {} }] }], { UNIVERSE_MAX_STEPS: "3" }, { repeatLast: true });
-    await readChunks(await ask({ question: "Loop forever?" }));
+  it("answers at the step limit from what it read, and says so in the run", async () => {
+    // Would search forever: the last step has tools in the request, but may not use them.
+    const { model } = setup(
+      [{ tools: [{ name: "list_pages", input: {} }] }],
+      { UNIVERSE_MAX_STEPS: "3" },
+      { repeatLast: true, withoutTools: "This is what I found." },
+    );
+    const chunks = await readChunks(await ask({ question: "Loop forever?" }));
+    expect(answerText(chunks)).toBe("This is what I found.");
     expect(rows("SELECT status, steps FROM runs")).toEqual([{ status: "limit", steps: 3 }]);
+
+    const calls = model.doStreamCalls;
+    expect(calls.map((c) => c.toolChoice?.type)).toEqual(["auto", "auto", "none"]);
+    expect(calls[2]!.tools).toEqual(calls[0]!.tools);
+    // Only added at the end, so nothing before it changes.
+    expect(calls[2]!.prompt.slice(0, calls[1]!.prompt.length)).toEqual(calls[1]!.prompt);
+    expect(JSON.stringify(calls[2]!.prompt.at(-1))).toMatch(/can't look anything up anymore/);
+    expect(JSON.stringify(calls[1]!.prompt)).not.toMatch(/can't look anything up anymore/);
+    // It isn't part of the conversation.
+    expect(JSON.stringify(rows("SELECT * FROM messages"))).not.toMatch(/can't look anything up anymore/);
+  });
+
+  it("lets an agent with a single step search", async () => {
+    const { model } = setup([{ text: "Hi." }], { UNIVERSE_MAX_STEPS: "1" });
+    await readChunks(await ask({ question: "Hi?" }));
+    expect(model.doStreamCalls[0]!.toolChoice?.type).toBe("auto");
   });
 
   it("tells the person when the model fails, and logs the run as an error", async () => {
@@ -208,7 +230,7 @@ describe("POST /api/chat", () => {
     expect(prompt).toContain("You are the Sample expert");
     expect(prompt).toContain("The bookshop expert");
     expect(prompt).toContain("components/orders-service.md");
-    expect(model.doStreamCalls[0]!.tools?.map((t) => t.name)).toEqual(["list_pages", "search_kb", "read_page", "read_source"]);
+    expect(model.doStreamCalls[0]!.tools?.map((t) => t.name)).toEqual(["list_pages", "search_kb", "read_page", "find_text", "read_source"]);
     expect(prompt).toContain("`read_source`");
     expect(prompt).toContain("Code beats the knowledge base");
   });
@@ -247,6 +269,7 @@ describe("the agent template", () => {
     pages: [{ path: "index.md", title: "Shop", summary: "Start here." }],
     canReadSources: false,
     canSearchCode: false,
+    canFindText: false,
   };
 
   it("renders the same prompt for the same agent and knowledge, byte for byte", () => {
@@ -270,6 +293,16 @@ describe("the agent template", () => {
     expect(prompt).toContain("A name is never an answer");
     expect(prompt).toContain("neither the pages nor the code answer it");
     expect(prompt).toContain("It didn't read every file");
+  });
+
+  it("tells it to find a value where it is set, only when it can find text", () => {
+    expect(renderSystemPrompt({ ...input, canReadSources: true, canSearchCode: true })).not.toContain("find_text");
+    // This needs no map of the code.
+    const prompt = renderSystemPrompt({ ...input, canReadSources: true, canFindText: true });
+    expect(prompt).toContain("comes from the line that sets it");
+    expect(prompt).toContain("look in the code:** `find_text`");
+    expect(prompt).toContain("neither the pages nor the code answer it");
+    expect(prompt).not.toContain("search_code");
   });
 
   it("rewrites the project skill's page links to page paths", () => {

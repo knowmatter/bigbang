@@ -240,7 +240,7 @@ sequenceDiagram
     E->>E: fix the agent version and the snapshot
     E->>M: instructions, page index, history, question
     loop until answered, by default at most 12 steps
-        M->>K: search_kb, read_page, search_code, read_source
+        M->>K: search_kb, read_page, search_code, find_text, read_source
         K-->>M: text, recorded as evidence
     end
     M-->>U: the answer, as it is written
@@ -261,11 +261,14 @@ The tools are in [`agents/tools.ts`](../universe/src/agents/tools.ts). All are r
 | `search_kb` | The best matching sections, with a snippet | Yes, that section |
 | `read_page` | A page or a section | Yes, and so do the source citations in that text |
 | `search_code` | Files from the code map: places to look | **No** |
+| `find_text` | Lines with an exact text, from all source files: places to look | **No** |
 | `read_source` | Up to 400 lines of a file, at the revision the knowledge base was built from | Yes, those lines |
 
-`search_code` is offered only when the project has a code map and the agent may read source code: a place that can't be opened answers nothing.
+`search_code` is offered only when the project has a code map and the agent may read source code: a place that can't be opened answers nothing. `find_text` needs no map. The map finds a file by words that describe it; `find_text` finds a name or a value anywhere in a file, such as one setting among hundreds.
 
-**Citations are checked by code, not by the model** ([`agents/citations.ts`](../universe/src/agents/citations.ts)). A citation is green only when what it names is in the conversation's evidence, at the right revision and including the cited lines. This proves that the agent retrieved it, not that the sentence is right.
+**The last step only writes.** The model may then no longer use a tool, and is told to answer from what it read and to say what it couldn't find out. Such a run is recorded as `limit`.
+
+**Citations are checked by code, not by the model** ([`agents/citations.ts`](../universe/src/agents/citations.ts)). A citation is a link only when what it names is in the conversation's evidence, at the right revision and including the cited lines. Otherwise it is crossed out. This proves that the agent retrieved it, not that the sentence is right, so the page shows no tick.
 
 **Search** is SQLite's full-text search (FTS5) over page sections and over the code map. Names in code are also stored as separate words, so "status notification" finds `StatusNotification`.
 
@@ -285,7 +288,7 @@ The tools are in [`agents/tools.ts`](../universe/src/agents/tools.ts). All are r
 
 ### Reading source code safely
 
-universe keeps a bare git clone per repository: no working files, and nothing from it is ever run. Only `https` and `ssh` remotes are allowed. The same files are excluded and the same secrets removed as in bigbang. More is in universe's README under [Source code](../universe/README.md#source-code) and [Deployment modes](../universe/README.md#deployment-modes).
+universe keeps a bare copy per repository, with the files of the revisions it needs: no working files, and nothing from it is ever run. Only `https` and `ssh` remotes are allowed. The same files are excluded and the same secrets removed as in bigbang, also when searching: a match counts only if it is still there after the secrets are removed. More is in universe's README under [Source code](../universe/README.md#source-code) and [Deployment modes](../universe/README.md#deployment-modes).
 
 ## What it can't do
 

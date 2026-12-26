@@ -16,12 +16,14 @@ const USAGE = {
   outputTokens: { total: 20, text: 20, reasoning: 0 },
 };
 
-export function scriptedModel(script: ScriptStep[], options: { repeatLast?: boolean } = {}): MockLanguageModelV4 {
+export function scriptedModel(script: ScriptStep[], options: { repeatLast?: boolean; withoutTools?: string } = {}): MockLanguageModelV4 {
   let call = 0;
   return new MockLanguageModelV4({
     provider: "mock",
     modelId: "scripted",
-    doStream: async ({ abortSignal }) => {
+    doStream: async ({ abortSignal, toolChoice }) => {
+      // Like a real model, it writes when it may not call a tool.
+      if (toolChoice?.type === "none" && options.withoutTools) return streamFor({ text: options.withoutTools }, ++call, abortSignal);
       const step = script[Math.min(call, script.length - 1)];
       if (!step || (call >= script.length && !options.repeatLast)) throw new Error(`the script has no step ${call + 1}`);
       call++;

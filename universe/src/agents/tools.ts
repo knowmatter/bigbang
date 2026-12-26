@@ -3,12 +3,15 @@
 // they return is added to the conversation's evidence record.
 import { tool } from "ai";
 import { z } from "zod";
-import { MAX_LINES, type SourceReadResult } from "../knowledge/sources.js";
+import { MAX_LINES, MIN_FIND_CHARS, type FoundFile, type SourceFindResult, type SourceReadResult } from "../knowledge/sources.js";
 import type { ProjectKnowledge } from "../knowledge/store.js";
 import { sourceCitationsInPage, type Evidence } from "./evidence.js";
 
 export const MAX_PAGE_CHARS = 20_000;
 const MAX_LISTED_PAGES = 300;
+/** find_text shows the lines of this many files, and names some more. */
+const MAX_FILES_WITH_LINES = 12;
+const MAX_FILES_NAMED = 20;
 
 /** Receives what each tool call did, for the evidence record and the run log. */
 export interface ToolRecorder {
@@ -26,11 +29,13 @@ export interface ToolContext {
    * not read source code: read_source is then not offered at all.
    */
   readSource?: (sourceId: string, request: { path: string; startLine?: number; endLine?: number }) => Promise<SourceReadResult>;
+  /** Finds exact text in a source's files at the snapshot's revision. Only with readSource, like search_code. */
+  findText?: (sourceId: string, request: { text: string; path?: string }) => Promise<SourceFindResult>;
   /** Offer search_code. Only with readSource: a place that can't be opened answers nothing. */
   searchCode?: boolean;
 }
 
-export function createTools({ kb, sourceRevisions, recorder, readSource, searchCode = false }: ToolContext) {
+export function createTools({ kb, sourceRevisions, recorder, readSource, findText, searchCode = false }: ToolContext) {
   /** Runs a tool body, logs the call, and turns an exception into a result the model can read. */
   function run<I, O>(name: string, input: I, body: () => { output: O; refs: string[] }): O | { error: string } {
     const started = performance.now();
@@ -174,9 +179,61 @@ export function createTools({ kb, sourceRevisions, recorder, readSource, searchC
   };
 
   const sourceIds = [...sourceRevisions.keys()];
+  const noSource = (id: string) => `There's no source "${id}". The sources are: ${sourceIds.join(", ")}.`;
+
+  const textTools = findText && {
+    find_text: tool({
+      description:
+        "Find exact text in all files of the project's sources: the name of a setting, function or table, an error message, a value. " +
+        "One piece of text as it stands in the file, not several search words; upper and lower case don't matter. " +
+        "Returns the matching lines with their numbers. They are places to look: open the lines around them with read_source before you rely on them.",
+      inputSchema: z.object({
+        text: z.string().min(MIN_FIND_CHARS).max(200).describe("The text as it stands in the file, on one line."),
+        source: z.string().min(1).max(200).optional().describe("Only this source (default: all)."),
+        path: z.string().min(1).max(1024).optional().describe("Only this file, or the files in this folder."),
+      }),
+      // No evidence is recorded: a single line out of its context proves little.
+      execute: async (input) =>
+        runAsync<typeof input, Record<string, unknown>>("find_text", input, async () => {
+          if (input.source && !sourceRevisions.has(input.source)) return { output: { unavailable: noSource(input.source) }, refs: [] };
+          const searched = await Promise.all(
+            (input.source ? [input.source] : sourceIds).map(async (id) => ({
+              id,
+              result: await findText(id, { text: input.text, ...(input.path ? { path: input.path } : {}) }),
+            })),
+          );
+          const found = searched.flatMap(({ result }) => (result.ok ? result.files : []));
+          const files = [...found.filter((f) => !f.test), ...found.filter((f) => f.test)];
+          const shown = files.slice(0, MAX_FILES_WITH_LINES);
+          const named = files.slice(MAX_FILES_WITH_LINES, MAX_FILES_WITH_LINES + MAX_FILES_NAMED);
+          const more = files.length > shown.length + named.length || searched.some(({ result }) => result.ok && result.more);
+          const notSearched = searched.flatMap(({ id, result }) => (result.ok ? [] : [{ source: id, reason: result.reason }]));
+          const ref = (f: FoundFile) => `${f.sourceId}:${f.path}`;
+          return {
+            output: {
+              files: shown.map((f) => ({
+                source: f.sourceId,
+                path: f.path,
+                lines: f.lines,
+                ...(f.total > f.lines.length ? { matchingLines: f.total } : {}),
+              })),
+              ...(named.length ? { alsoIn: named.map(ref) } : {}),
+              ...(notSearched.length ? { notSearched } : {}),
+              note: files.length
+                ? "Places to look. Open the lines with read_source, then answer from them." +
+                  (more ? " Even more files match: look for a longer text, or give a path." : "")
+                : "No file that was searched has this text. Try another spelling or a shorter part of it.",
+            },
+            refs: shown.map((f) => `text:${ref(f)}`),
+          };
+        }),
+    }),
+  };
+
   return {
     ...knowledgeTools,
     ...(searchCode ? codeTools : {}),
+    ...textTools,
     read_source: tool({
       description:
         "Read lines of a source file at the exact revision the knowledge base was built from, to confirm a detail " +
@@ -191,7 +248,7 @@ export function createTools({ kb, sourceRevisions, recorder, readSource, searchC
       execute: async (input) =>
         runAsync<typeof input, Record<string, unknown>>("read_source", input, async () => {
           if (!sourceRevisions.has(input.source)) {
-            return { output: { unavailable: `There's no source "${input.source}". The sources are: ${sourceIds.join(", ")}.` }, refs: [] };
+            return { output: { unavailable: noSource(input.source) }, refs: [] };
           }
           const result = await readSource(input.source, {
             path: input.path,

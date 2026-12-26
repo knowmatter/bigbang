@@ -5,11 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { normalizePath, parseRemote, SourceReader, type GitRunner, type SourceRef } from "../src/knowledge/sources.js";
+import { execGit, GitError, normalizePath, parseRemote, SourceReader, type GitRunner, type SourceFindResult, type SourceRef } from "../src/knowledge/sources.js";
 
 let tmp: string;
 let repoUrl: string;
 let revision: string;
+/** A later commit, which no knowledge base was built from. */
+let later: string;
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "core.autocrlf=false", ...args], {
@@ -35,6 +37,13 @@ beforeAll(() => {
   file("src/credentials/service.ts", ["export class CredentialsService {", '  password = "Sup3rS3cret";', "}", "-----BEGIN PRIVATE KEY-----", "abc", "-----END PRIVATE KEY-----", ""].join("\n"));
   file("src/credentials/credentials.json", "{}\n");
   file("docs/notes.md", "# Notes\n");
+  file("src/settings.ts", ['export const retries = setting("Pay.Retries", 4);', "// pay.retries: how often a payment is tried", ""].join("\n"));
+  file("src/pay/pay.test.ts", 'set("pay.retries", 1);\n');
+  file("src/rows.ts", "const twice = rows[0] * 2;\n");
+  file("src/pay/use.ts", 'const n = get("pay.retries");\n');
+  file("src/many.txt", Array.from({ length: 9 }, () => "again and again").join("\n") + "\n");
+  file("src/long.js", `const a = "${"x".repeat(400)}needle in a haystack${"y".repeat(400)}";\n`);
+  for (let i = 0; i < 40; i++) file(`src/copies/copy${i}.txt`, "the same line\n");
   file("assets/big.txt", "x".repeat(1024 * 1024 + 10));
   file("assets/blob.dat", Buffer.from([0x50, 0x4b, 0x00, 0x01, 0x02]));
   git(work, "add", "-A");
@@ -43,6 +52,9 @@ beforeAll(() => {
   git(work, "update-index", "--add", "--cacheinfo", `120000,${target},src/config-link`);
   git(work, "commit", "--quiet", "-m", "test repository");
   revision = git(work, "rev-parse", "HEAD");
+  file("src/settings.ts", 'export const retries = setting("pay.retries", 9);\n');
+  git(work, "commit", "--quiet", "-am", "later");
+  later = git(work, "rev-parse", "HEAD");
   repoUrl = pathToFileURL(work).href;
 });
 
@@ -73,7 +85,7 @@ async function reason(r: SourceReader, s: SourceRef, p: string): Promise<string>
   return result.reason;
 }
 
-describe("SourceReader", () => {
+describe.concurrent("SourceReader", () => {
   it("reads numbered lines at the pinned revision", async () => {
     const result = await reader().read(source(), { path: "src/charge.js", startLine: 61, endLine: 85 });
     expect(result.ok).toBe(true);
@@ -129,7 +141,7 @@ describe("SourceReader", () => {
   it("refuses symbolic links, folders, binary, large and missing files", async () => {
     const r = reader();
     expect(await reason(r, source(), "src/config-link")).toMatch(/symbolic link/);
-    expect(await reason(r, source(), "src")).toMatch(/is a folder\. It holds: charge\.js, config-link, credentials, server\.js/);
+    expect(await reason(r, source(), "src")).toMatch(/is a folder\. It holds: charge\.js, config-link, copies, credentials, .*server\.js/);
     expect(await reason(r, source(), "assets/blob.dat")).toMatch(/binary/);
     expect(await reason(r, source(), "assets/big.txt")).toMatch(/too large/);
     expect(await reason(r, source(), "src/nope.js")).toMatch(/there's no src\/nope\.js/);
@@ -162,7 +174,7 @@ describe("SourceReader", () => {
   it("answers while a slow clone carries on in the background", async () => {
     let release!: () => void;
     const slow: GitRunner = (args) =>
-      args[0] === "clone" ? new Promise((resolve) => (release = () => resolve(Buffer.alloc(0)))) : Promise.reject(new Error("no"));
+      args[0] === "init" ? new Promise((resolve) => (release = () => resolve(Buffer.alloc(0)))) : Promise.reject(new Error("no"));
     const r = reader({ git: slow, readTimeoutMs: 50 });
     expect(await reason(r, source({ from: "https://git.example.com/shop.git" }), "a.js")).toMatch(/still being fetched/);
     release();
@@ -178,12 +190,124 @@ describe("SourceReader", () => {
     };
     const r = reader({ git: async (args, opts) => recording(args, opts) });
     expect((await r.read(source(), { path: "src/server.js" })).ok).toBe(true);
-    const clone = calls.find((a) => a[0] === "clone")!;
-    expect(clone.slice(0, 6)).toEqual(["clone", "--bare", "--filter=blob:none", "--no-tags", "--quiet", "--"]);
+    const fetch = calls.find((a) => a.includes("fetch"))!;
+    expect(fetch.slice(2)).toEqual(["fetch", "--quiet", "--no-tags", "--depth=1", "--", repoUrl, `+${revision}:refs/universe/${revision}`]);
     const lsTree = calls.find((a) => a.includes("ls-tree"))!;
     expect(lsTree.slice(-2)).toEqual(["--", "src/server.js"]);
   });
 });
+
+describe.concurrent("find", () => {
+  const paths = (r: SourceFindResult) => (r.ok ? r.files.map((f) => f.path) : r.reason);
+  let r: SourceReader;
+  beforeAll(() => {
+    r = reader();
+  });
+
+  it("finds text in all files at the pinned revision, with tests last", async () => {
+    const result = await r.find(source(), { text: "PAY.retries" });
+    expect(result).toEqual({
+      ok: true,
+      more: false,
+      files: [
+        { sourceId: "shop", path: "src/pay/use.ts", test: false, lines: ['1| const n = get("pay.retries");'], total: 1 },
+        {
+          sourceId: "shop",
+          path: "src/settings.ts",
+          test: false,
+          lines: ['1| export const retries = setting("Pay.Retries", 4);', "2| // pay.retries: how often a payment is tried"],
+          total: 2,
+        },
+        { sourceId: "shop", path: "src/pay/pay.test.ts", test: true, lines: ['1| set("pay.retries", 1);'], total: 1 },
+      ],
+    });
+  });
+
+  it("looks only under a path when one is given", async () => {
+    expect(paths(await r.find(source(), { text: "pay.retries", path: "src/pay" }))).toEqual(["src/pay/use.ts", "src/pay/pay.test.ts"]);
+    expect(paths(await r.find(source(), { text: "pay.retries", path: "src/settings.ts" }))).toEqual(["src/settings.ts"]);
+    expect(paths(await r.find(source(), { text: "pay.retries", path: "src/*.ts" }))).toEqual([]);
+    expect(paths(await r.find(source(), { text: "pay.retries", path: "../elsewhere" }))).toMatch(/can't go up/);
+  });
+
+  it("never finds secrets, in excluded files or in code, not even a guess that is right", async () => {
+    for (const text of ["PAYMENT_KEY=real", "real-looking-secret", "BEGIN PRIVATE KEY", "Sup3rS3cret", "Sup3", "abc"]) {
+      expect(paths(await r.find(source(), { text }))).toEqual([]);
+    }
+    expect(await r.find(source(), { text: "password =" })).toMatchObject({
+      files: [{ path: "src/credentials/service.ts", lines: ['2| password = "[REDACTED:secret]";'] }],
+    });
+    expect(paths(await r.find(source(), { text: "payment_key" }))).toEqual([".env.example"]);
+    expect(paths(await r.find(source({ excludes: ["src/pay/"] }), { text: "pay.retries" }))).toEqual(["src/settings.ts"]);
+    expect(paths(await r.find(source(), { text: "payment_key", path: ".env" }))).toEqual([]);
+  });
+
+  it("takes the text as it stands, never as a pattern or an option", async () => {
+    expect(paths(await r.find(source(), { text: "rows[0] *" }))).toEqual(["src/rows.ts"]);
+    expect(paths(await r.find(source(), { text: "pay.r.tries" }))).toEqual([]);
+    expect(paths(await r.find(source(), { text: ".*" }))).toMatch(/at least 3 characters/);
+    expect(paths(await r.find(source(), { text: "--open-files-in-pager=touch x" }))).toEqual([]);
+    expect(paths(await r.find(source(), { text: "retries\nport" }))).toMatch(/single line/);
+  });
+
+  it("caps what it returns", async () => {
+    const many = await r.find(source(), { text: "again" });
+    expect(many.ok && many.files[0]).toMatchObject({ total: 9, lines: { length: 5 } });
+    const copies = await r.find(source(), { text: "the same line" });
+    expect(copies.ok && [copies.files.length, copies.more]).toEqual([32, true]);
+    const long = await r.find(source(), { text: "needle in a haystack" });
+    expect(long.ok && long.files[0]!.lines[0]).toMatch(/^1\| …x+needle in a haystacky+…$/);
+    expect(long.ok && long.files[0]!.lines[0]!.length).toBeLessThan(260);
+  });
+
+  it("follows the knowledge base to a new revision, and keeps the old one", async () => {
+    const cacheDir = path.join(tmp, "cache-two-revisions");
+    const r = reader({ cacheDir });
+    const setting = async (rev: string) => {
+      const found = await r.find(source({ revision: rev }), { text: "pay.retries", path: "src/settings.ts" });
+      return found.ok ? found.files[0]!.lines[0] : found.reason;
+    };
+    expect(await setting(revision)).toContain(", 4)");
+    expect(await setting(later)).toContain(", 9)");
+    // git's own clean-up removes what nothing refers to.
+    git(path.join(cacheDir, ...cachePath()), "gc", "--quiet", "--prune=now");
+    expect(await setting(revision)).toContain(", 4)");
+  });
+
+  it("still reads files, but doesn't search, when the git host won't give out one revision", async () => {
+    const refusing: GitRunner = (args, opts) => (args.includes("--depth=1") ? Promise.reject(new GitError("not our ref", false, 128)) : execGit(args, opts));
+    const cacheDir = path.join(tmp, "cache-refusing");
+    const r = reader({ git: refusing, cacheDir });
+    expect((await r.read(source(), { path: "src/server.js" })).ok).toBe(true);
+    expect(paths(await r.find(source(), { text: "pay.retries" }))).toMatch(/can't be searched.*read with read_source/);
+    // It may have been a bad day: the next start tries again.
+    expect(paths(await reader({ cacheDir }).find(source(), { text: "pay.retries" }))).toContain("src/settings.ts");
+  });
+
+  it("replaces a copy that an earlier universe made, or keeps it when that fails", async () => {
+    const old = (name: string) => {
+      const cacheDir = path.join(tmp, name);
+      const dir = path.join(cacheDir, ...cachePath());
+      mkdirSync(path.dirname(dir), { recursive: true });
+      git(tmp, "clone", "--bare", "--filter=blob:none", "--no-tags", "--quiet", "--", repoUrl, dir);
+      return cacheDir;
+    };
+    expect(paths(await reader({ cacheDir: old("cache-old") }).find(source(), { text: "pay.retries" }))).toContain("src/settings.ts");
+
+    const refusing: GitRunner = (args, opts) =>
+      args.includes("--depth=1") || args[0] === "clone" ? Promise.reject(new GitError("host is down", false, 128)) : execGit(args, opts);
+    const r = reader({ cacheDir: old("cache-old-kept"), git: refusing });
+    expect((await r.read(source(), { path: "src/server.js" })).ok).toBe(true);
+    expect(paths(await r.find(source(), { text: "pay.retries" }))).toMatch(/can't be searched/);
+  });
+});
+
+/** Where the test repository's copy lives in a cache folder. */
+function cachePath(): string[] {
+  const remote = parseRemote(repoUrl, true);
+  if (typeof remote === "string") throw new Error(remote);
+  return remote.cachePath;
+}
 
 describe("parseRemote", () => {
   it("accepts https and ssh remotes, with a cache folder per repo", () => {

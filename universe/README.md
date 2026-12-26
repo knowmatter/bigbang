@@ -28,24 +28,26 @@ The bundle's format is [`src/schema/publication.v1.json`](src/schema/publication
 ## Answers and citations
 
 An agent answers by searching and reading its project's knowledge base, then cites what it used. Each citation is checked against what the agent actually read in the conversation:
-- **green** means it got that page, section or those source lines from its tools in this conversation: it read them, found the section in a search, or repeats a source citation from a page it read. It doesn't prove that the sentence is right. Click a page citation to open the page beside the chat, and a source citation to open those lines on GitHub, GitLab, Bitbucket or Azure DevOps;
-- **grey, struck through** means it didn't, for example a real page it never opened. Treat those statements with care.
+- **A link** means it got that page, section or those source lines from its tools in this conversation: it read them, found the section in a search, or repeats a source citation from a page it read. It doesn't prove that the sentence is right. Click a page citation to open the page beside the chat, and a source citation to open those lines on GitHub, GitLab, Bitbucket or Azure DevOps;
+- **Grey, struck through** means it didn't, for example a real page it never opened. Treat those statements with care.
+
+An agent has a limited number of steps for one answer (`UNIVERSE_MAX_STEPS`). The last one is kept for writing: it then answers from what it has read, and says what it couldn't find out.
 
 A conversation keeps the agent version it started with, and each answer uses the knowledge that was current when it started, even if bigbang publishes an update meanwhile.
 
 ## Source code
 
-bigbang doesn't write every file of a large project into the knowledge base. It also publishes a map of the code: which file defines which classes, functions, routes and tables. When the pages don't answer a question, the agent searches that map, opens the file and answers from the lines it read. What it only found on the map never counts as read: a citation to it is shown as not verified. Knowledge bases from before the map get one with the next `/gravity` run that finds a change, or with a new `/bigbang` run.
+bigbang doesn't write every file of a large project into the knowledge base. It also publishes a map of the code: which file defines which classes, functions, routes and tables. When the pages don't answer a question, the agent searches that map, or the text of all source files, opens the file and answers from the lines it read. What it only found in a search of the code never counts as read: a citation to it is shown as not verified. Knowledge bases from before the map get one with the next `/gravity` run that finds a change, or with a new `/bigbang` run.
 
 An agent reads its project's source files at the exact revision the knowledge base was built from. The code beats the knowledge base: if they disagree, the agent says so, and that the knowledge base may need a `/gravity` run.
 
-- **Which sources:** the git repositories in the T0, by their `from` URL. Universe keeps a small copy of each (a bare, partial clone in `<data dir>/sources`) and fetches it in the background when a project is published or universe starts. A source that's only a folder on someone's machine can't be read; the agent answers from the knowledge base.
+- **Which sources:** the git repositories in the T0, by their `from` URL. Universe keeps a copy of each in `<data dir>/sources`: the files of the revision the knowledge base was built from, without the history. It fetches them in the background when a project is published or universe starts. If a git host doesn't give out a single revision, or it takes over a minute, universe fetches each file when it's read instead; the text of that source then can't be searched, and universe tries again at its next start. A source that's only a folder on someone's machine can't be read; the agent answers from the knowledge base.
 - **What it never reads:** secrets and other files bigbang never reads either (`.env` files, keys and certificates, `secrets/` folders, files that hold credentials, ...), plus everything in the T0's `safety.exclude` and each source's `exclude`. Symbolic links, binary files and files over 1 MB are refused too. One read returns at most 400 lines.
 - **Secrets in the code:** passwords, keys and tokens that stand in a file are replaced with `[REDACTED:…]` before the agent sees them, by the same rules as in bigbang.
 - **Private repositories:** universe never asks for credentials. Mount a folder with git credentials (an SSH key and `known_hosts`, or a `.git-credentials` file with a read-only token) and set `UNIVERSE_GIT_HOME` to it. Git runs with that folder as its home and never prompts.
 - **Which hosts:** only `https://` and `ssh` remotes. Set `UNIVERSE_GIT_ALLOWED_HOSTS` to limit them, for example to `github.com,gitlab.example.com`.
 
-Set `UNIVERSE_READ_SOURCES=false` to keep agents to the knowledge base. They then don't search the map either.
+Set `UNIVERSE_READ_SOURCES=false` to keep agents to the knowledge base. They then don't search the map or the code either.
 
 ## History and feedback
 
@@ -168,7 +170,7 @@ All settings are environment variables.
 | `UNIVERSE_DATA_DIR` | `./data` | Where the database and the copies of the sources are kept. |
 | `UNIVERSE_MODEL` | `anthropic:claude-sonnet-5-5` | The model every agent uses, as `provider:model`. |
 | `UNIVERSE_EFFORT` | `medium` | How hard agents think: `low` to `max`. |
-| `UNIVERSE_MAX_STEPS` | `12` | The most tool calls and replies in one answer. |
+| `UNIVERSE_MAX_STEPS` | `12` | The most steps for one answer: rounds of looking things up, and the answer itself. |
 | `UNIVERSE_REQUEST_TIMEOUT_MS` | `120000` | How long one answer may take. |
 | `UNIVERSE_TOOL_TIMEOUT_MS` | `15000` | How long one tool call (search, read a page or a file) may take. |
 | `UNIVERSE_READ_SOURCES` | `true` | Whether agents may read the projects' source code; see [Source code](#source-code). |

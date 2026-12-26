@@ -285,7 +285,7 @@ The assistant answers from these pages and cites them too:
 >
 > **Assistant:** A flat $8.99 for any order with at least one item, whatever the address or the number of items. The quote comes from the shipping service (`components/shippingservice.md`, citing `src/shippingservice/quote.go#L34-L39`)…
 
-In universe, every citation in an answer is checked against what the agent actually read in that conversation: verified ones show green, and a click opens the page or the source lines.
+In universe, every citation in an answer is checked against what the agent actually read in that conversation. A click opens the page or the source lines, so you can check the answer yourself; a citation the agent never read is crossed out.
 
 The complete Online Boutique knowledge base and assistant are in the [demo repo](https://github.com/bigbang-kb/demo-online-boutique). [`projects/sample/`](projects/sample/) shows the complete layout for a fictional bookshop. It's a skeleton: the files, frontmatter and sections are real, but there's no content, because its sources are imaginary.
 

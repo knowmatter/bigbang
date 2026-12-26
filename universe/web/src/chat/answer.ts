@@ -78,6 +78,8 @@ export function toolActivity(tool: string, input: unknown): string {
       return typeof i.kind === "string" && i.kind ? `Listed the ${i.kind} pages` : "Listed the pages";
     case "search_code":
       return typeof i.query === "string" ? `Searched the code for “${i.query}”` : "Searching the code";
+    case "find_text":
+      return typeof i.text === "string" ? `Looked for “${i.text}” in the source files` : "Looking in the source files";
     case "read_source": {
       if (typeof i.path !== "string") return "Reading source code";
       const where = typeof i.source === "string" ? `${i.source}: ${i.path}` : i.path;

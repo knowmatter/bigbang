@@ -54,7 +54,7 @@ The pages say which code was read and which wasn't. A gap that the reader can se
 
 After the skill named the folder of every source, we asked the 12 questions about code again. All 24 answers were right, against 16 of 24 before. The chats without the map needed fewer steps.
 
-**So:** pages first, then the source, and the map only when the source isn't there. universe needs the map, because it can open files but not search through them.
+**So:** pages first, then the source, and the map only when the source isn't there. universe has both: the map to find a file by words that describe it, and a text search for exact names and values.
 
 ### Contradictions are a result, not something to perfect
 
@@ -109,7 +109,7 @@ One agent per project, from one template. So all agents follow the same rules, a
 
 ### Citations are checked by code
 
-A model can cite a page it never opened. universe compares each citation with what the agent retrieved in that conversation, and shows the ones that don't match in grey. A hit on the code map never counts: nobody has read that file yet.
+A model can cite a page it never opened. universe compares each citation with what the agent retrieved in that conversation, and crosses out the ones that don't match. A hit in a search of the code never counts: nobody has read that file yet. The others are plain links without a tick, because having read a source doesn't make the answer right.
 
 ### Code is read at the revision the knowledge base was built from
 
