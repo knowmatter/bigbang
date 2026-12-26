@@ -192,11 +192,18 @@ function compareSource(s, { from, base, t0, inventory, mapped, hashes, redact })
   return { id: s.id, shared: s.section === "shared", root: s.root, commit, from, to: files.length || base ? revisionOf(s, t0) : from, files, list, was, lines };
 }
 
-/** A clone that nobody fetched since the last run says nothing about what is new. Projects share clones, so it can even be older. */
-function notFetched(s, finished) {
-  if (s.kind !== "git" || s.section === "shared" || /^[0-9a-f]{40}$/.test(s.ref ?? "")) return false;
+/**
+ * A clone that nobody fetched since the last run says nothing about what is new. Projects share
+ * clones, so it can even be older. Returns "fetch", "checkout" when only that is missing, or null.
+ */
+function whatIsMissing(s, finished, last) {
+  if (s.kind !== "git" || s.section === "shared" || /^[0-9a-f]{40}$/.test(s.ref ?? "")) return null;
   const at = (f) => quietly(() => fs.statSync(path.join(s.dir, ".git", f)).mtimeMs);
-  return (at("FETCH_HEAD") ?? at("HEAD")) <= Date.parse(finished);
+  if ((at("FETCH_HEAD") ?? at("HEAD")) <= Date.parse(finished)) return "fetch";
+  // The checkout can fail, such as when a path is too long for Windows. Then the old files are still here.
+  const fetched = quietly(() => fs.readFileSync(path.join(s.dir, ".git", "FETCH_HEAD"), "utf8").match(/^[0-9a-f]{40}/)[0]);
+  const now = headOf(s.root);
+  return fetched && fetched !== now && now === commitOf(last) ? "checkout" : null;
 }
 
 /**
@@ -211,7 +218,8 @@ export function compareSources({ ready, state, receipt, t0, stateDir, oldMap, on
   for (const s of ready) {
     if (only && s.id !== only && s.collection !== only) continue;
     if (!["git", "local-git", "local", "inner"].includes(s.kind)) { out.other.push(s.id); continue; }
-    if (notFetched(s, state.finished)) out.unfetched.push(s);
+    const step = whatIsMissing(s, state.finished, revision(s.id));
+    if (step) out.unfetched.push({ ...s, step });
     const home = s.kind === "inner" ? ready.find((x) => x.id === s.from.slice(0, s.from.indexOf(":"))) : s;
     const base = ["git", "local-git"].includes(home?.kind) ? { kind: home.kind, revision: revision(home.id) } : null;
     const inventory = readJson(path.join(stateDir, "inventory", `${s.id}.json`), null)?.files;
@@ -229,7 +237,7 @@ export function compareSources({ ready, state, receipt, t0, stateDir, oldMap, on
 // when a page cites it, or when it is new.
 const TELLS = new Set(["docs", "changelog", "api-spec", "build", "ci", "deploy", "observability", "config", "entry"]);
 const TELLS_WHEN_NEW = new Set(["route", "model", "migration"]);
-const MAX = { cited: 10, file: 20, fresh: 120, page: 60_000 };
+const MAX = { cited: 10, file: 20, fresh: 120, uncited: 40_000, page: 60_000 };
 const HOW = { added: "New file", deleted: "File gone", renamed: "Renamed file", modified: "Changed file" };
 
 /** Numbered lines of a file, without the empty ones. */
@@ -252,11 +260,12 @@ const childrenOf = (files, folder) => new Set(files.filter((f) => folder === "."
 /**
  * pages: from readPages; planned: component pages with their folders; ids: the project's sources.
  * Returns {affected: [{page, reasons, show}], corrected: Map(page → text whose citations point
- * at the right lines), moved: how many of them only moved, uncited: how many changed files no page cites}.
+ * at the right lines), moved: how many of them only moved}.
  */
 export function affectedPages({ compared, pages, planned, ids }) {
   const changed = new Map(compared.flatMap((c) => c.files.filter((f) => f.state !== "added").map((f) => [`${c.id}:${f.was}`, f])));
   const out = new Map();
+  const seen = new Set(); // changed files that a page is asked about
   const add = (page, reason, ...show) => {
     if (!pages.has(page)) return;
     if (!out.has(page)) out.set(page, { page, reasons: new Set(), show: [] });
@@ -297,7 +306,7 @@ export function affectedPages({ compared, pages, planned, ids }) {
       const r = place(c);
       // Past entries of the changelog say what was true then: they keep the file, without lines.
       if (page === "changelog.md") return r.lost ? `\`${c.id}:${c.path}\`` : r.file ?? r.raw;
-      if (r.why) open.set(r.raw, r);
+      if (r.why) { open.set(r.raw, r); seen.add(changed.get(`${c.id}:${c.path.replace(/^\.\//, "")}`)); }
       else if (r.raw !== c.raw) moved++;
       return r.raw;
     });
@@ -327,7 +336,6 @@ export function affectedPages({ compared, pages, planned, ids }) {
     const most = cites.map(({ page, files }) => [page, files.filter((x) => x === `${f.id}:${f.was}`).length]).sort((a, b) => b[1] - a[1])[0];
     return [most?.[1] ? most[0] : f.kind === "docs" ? "overview.md" : REST_PAGE];
   };
-  const cited = new Set(cites.flatMap((x) => x.files));
   // Of a shared library, only what the pages say about it matters to this project.
   const own = compared.filter((c) => !c.shared);
   const others = new Map();
@@ -339,7 +347,7 @@ export function affectedPages({ compared, pages, planned, ids }) {
       const { now } = f.texts();
       const show = f.state === "added" ? rows("+", now, 1, now?.length ?? 0, MAX.fresh) : f.state === "deleted" ? [] : changesIn(f);
       homesOf(f).forEach((page, i, all) => add(page, `${HOW[f.state].toLowerCase()} ${name}`, `${HOW[f.state]}: ${name}${f.state === "renamed" ? `, was ${f.was}` : ""}${i && show.length ? `. What is in it was shown for ${all[0]}; to see it again: open ${name}` : ""}`, ...(i ? [] : show)));
-    } else if (CODE_KINDS.has(f.kind) && !cited.has(`${f.id}:${f.was}`)) {
+    } else if (CODE_KINDS.has(f.kind) && !seen.has(f)) {
       const page = owner(f) ?? REST_PAGE;
       others.set(page, [...(others.get(page) ?? []), f]);
     }
@@ -357,10 +365,21 @@ export function affectedPages({ compared, pages, planned, ids }) {
     const added = list.filter((f) => f.state === "added").length;
     if (!added && !out.has(page)) continue;
     const names = [...list].sort((a, b) => (a.state === "added" ? 0 : 1) - (b.state === "added" ? 0 : 1)).map((f) => `${f.id}:${f.path}${f.state === "modified" ? "" : ` (${{ added: "new", deleted: "gone", renamed: "renamed" }[f.state]})`}`);
-    add(page, added ? plural(added, "new code file") : `${plural(list.length, "changed code file")} that no page cites`, `Code of this part that changed and that no page cites: ${names.slice(0, 20).join(", ")}${names.length > 20 ? ` and ${names.length - 20} more` : ""}. Open what may change or add something a reader looks for here.`);
+    add(page, added ? plural(added, "new code file") : `changes in ${plural(list.length, "code file")} that no page cites`, `Code of this part with changes that no page cites: ${names.slice(0, 20).join(", ")}${names.length > 20 ? ` and ${names.length - 20} more` : ""}. Open what may change or add something a reader looks for here.`);
   }
 
-  // 5. What nobody knew may be in a new file.
+  // 5. Users notice changes that no page describes too. The changelog is where they belong.
+  const size = (f) => (f.hunks ?? []).reduce((n, h) => n + h.oc + h.nc, 0);
+  const uncited = [...others.values()].flat().sort((a, b) => size(b) - size(a));
+  let room = MAX.uncited;
+  if (uncited.length) add("changelog.md", `changes in ${plural(uncited.length, "code file")} that no page cites`, "Changes in code that no page cites, the largest first. Start the new entry with what users and operators will notice of it, and add that to the page it belongs to. Leave out the rest:",
+    ...uncited.flatMap((f) => {
+      const show = f.state === "deleted" || room <= 0 ? [] : f.state === "added" ? rows("+", f.texts().now, 1, Infinity, MAX.cited) : changesIn(f, undefined, undefined, MAX.cited);
+      room -= sizeOf(show.join("\n"));
+      return [`${HOW[f.state]}: ${f.id}:${f.path}${f.state === "renamed" ? `, was ${f.was}` : ""}`, ...show];
+    }));
+
+  // 6. What nobody knew may be in a new file.
   const unknown = readQuestions(pages.get("open-questions.md")?.text ?? "").Unknown ?? [];
   if (fresh.length && unknown.length) add("open-questions.md", "new files may answer an unknown", `New files: ${fresh.slice(0, 20).join(", ")}${fresh.length > 20 ? ` and ${fresh.length - 20} more` : ""}. Does one of them answer one of these?`, ...unknown.map((u) => `  - ${u.replace(/\s+/g, " ").slice(0, 200)}`));
 
@@ -374,7 +393,7 @@ export function affectedPages({ compared, pages, planned, ids }) {
     const end = show.findIndex((l) => (used += sizeOf(l) + 1) > MAX.page);
     return { page, reasons: [...reasons], show: end < 0 ? show : [...show.slice(0, end), "… and more than fits here. Open the other changed files that this page is about."] };
   });
-  return { affected, corrected, moved, uncited: [...others.values()].flat().length };
+  return { affected, corrected, moved };
 }
 
 /** A page without the tables that the script writes into it. */

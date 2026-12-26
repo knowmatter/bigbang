@@ -14,7 +14,7 @@ import { formatSearch, openFile, readOpened, readSearches, search } from "./lib/
 import { REST_PAGE, areaLines, codeTables, countCode, loadMap, plannedIn, readMap, readStates, withKept, writeCodeBlock, writeMap } from "./lib/codemap.mjs";
 import { BATCH, collectClaims, loadClaims, readVerdicts, verdictFile } from "./lib/claims.mjs";
 import { REQUIRED_PAGES, checkHtml, checkListed, checkManifest, checkPages, checkQuestions, checkWording, readPages, readQuestions, readingBlock, receiptFile, syncHtml, writeReadingBlock, writeReceipt } from "./lib/verify.mjs";
-import { LEFT_BATCH, assignNotes, checkTeamQuestions, collectNotes, leftovers, nextPage, noteLines, ownerIn, pageHints, pageOrder, pagePlanFile, pageSpec, readPagePlan, splitParts, teamFile, unusedFile, writingProgress } from "./lib/writing.mjs";
+import { LEFT_BATCH, assignNotes, checkTeamQuestions, collectNotes, leftovers, nextPage, noteLines, ownerIn, pageHints, pageOrder, pagePlanFile, pageSpec, pagesSeen, readPagePlan, splitParts, teamFile, unusedFile } from "./lib/writing.mjs";
 import { addEvidence, formatReview, rememberShown, reviewFile, reviewItems } from "./lib/review.mjs";
 import { redactLines } from "./lib/redact.mjs";
 import { affectedPages, compareSources, hashFiles, pageKey, provenanceOf, revisionOf } from "./lib/changes.mjs";
@@ -266,7 +266,7 @@ function sayPacket(p, source, packet, o, plan, status) {
   out.push("--- end of the packet ---",
     `Write your notes to ${show(packet.file)}:`,
     `- For every file above, the facts a page would need, each with its line: "- Starts on port 8080 [${source.id}:src/main.ts#L12]". A file without any: "- [${source.id}:<path>]: nothing relevant".`,
-    code ? "- For code: what it does and decides, in the order it happens: rules, limits, states, what happens on an error, what it calls or sends. Not how each line works." : null,
+    code ? "- For code: what it does and decides, in the order it happens: rules, limits, states, what happens on an error, what it calls or sends. Not how each line works. A name isn't evidence: where a line only calls, registers or sets something, look with search and open at the code behind it before you note what it does." : null,
     '- "CONFLICT: <what disagrees> [place] [place]" when two places can\'t both be true, such as a document and the code. You will be asked to settle each one, so don\'t mark places that agree or two things that are simply different.',
     `If your tool cut this output, run: ${nextCommand(p, o)} --again --max-chars 8000`);
   const others = Object.entries(status).filter(([id, s]) => id !== source.id && s.left);
@@ -310,22 +310,24 @@ function known(p, page, pages, mapped) {
       ...(rows.length ? ["Code that belongs to no component page, most logic first (folder | files | read | main names). The script puts this table on the page, so don't copy it. Say what these parts are for and which components use them, and open what you need for that:", ...areaLines(rows)] : [])];
   }
   if (page === "index.md" || page === "glossary.md") return ["The pages, with title and summary:", ...table()];
-  if (page === "sources.md") return ["The sources, from state.json:", ...redactLines(Object.entries(p.state.sources).map(([id, s]) => `  ${id} | ${s.section} | ${s.from ?? ""} | ${s.revision ?? ""} | ${s.status}${s.reason ? `: ${s.reason}` : ""}`)), "check adds the \"What was read\" section."];
+  if (page === "sources.md") return ["The sources, from state.json:", ...redactLines(Object.entries(p.state.sources).map(([id, s]) => `  ${id} | ${s.section} | ${s.from ?? ""} | ${s.revision ?? ""} | ${s.status}${s.reason ? `: ${s.reason}` : ""}`)), "check adds the \"What was read\" section and its numbers. Don't write one yourself."];
   return [];
 }
 
 function sayWriting(p, { ready, plan, claims, verdicts, max, again, code }) {
   const { dirs } = p;
-  const planned = readPagePlan({ dirs, sources: ready, t0: p.t0 });
+  const planned = readPagePlan({ dirs, sources: ready, t0: p.t0, plan });
   if (planned.absent || planned.problems.length) {
     const h = pageHints(plan);
     const list = (l) => (l.length ? `${l.slice(0, 40).join(" ")}${l.length > 40 ? ` and ${l.length - 40} more` : ""}` : "none found");
     say(planned.absent ? "Reading and comparing are done. First decide which component, API and database pages this project needs; the other pages are the same for every project." : `${show(pagePlanFile(dirs))} has ${plural(planned.problems.length, "problem")}:`,
       ...planned.problems.map((x) => `  ${x}`),
-      `${planned.absent ? "Write" : "Fix"} ${show(pagePlanFile(dirs))}, one line per page, with the folders or files it is about. You get the notes for each page through these places:`,
+      `${planned.absent ? "Write" : "Fix"} ${show(pagePlanFile(dirs))}, one line per page, with the folders or files it is about: for a component its whole folder, not single files in it. You get the notes for each page through these places, and /gravity uses them to see where new code belongs:`,
       "  components/orders-service.md: [shop:services/orders]",
       "  apis/orders-api.md: [shop:services/orders/openapi.yaml] [shop:services/orders/src/routes]",
       "  data/orders-db.md: [shop:services/orders/migrations]",
+      "Code that is no component, such as shared packages, gets a line too:",
+      "  other: [shop:packages/ui] screens that both web apps use",
       "What a component is: references/knowledgebase.md, \"Components\". Hints from the files:",
       `  Folders that build something: ${list(h.components)}`, `  API specs: ${list(h.apis)}`, `  Database migrations: ${list(h.data)}`,
       `Then run: ${p.command("next")}`);
@@ -442,10 +444,17 @@ function compareAll(p, only) {
   return { ...c, ...a, missing: missing.filter((m) => !only || m.id === only || state.sources[m.id]?.collection === only), pages, edited };
 }
 
-/** The component pages and their folders: from the last map, and those that gravity added since. */
+/** The component pages and their folders: from the last map, and from the manifest, which also has the pages that gravity added since. */
 function plannedNow(oldMap, manifest) {
   const planned = plannedIn(oldMap);
-  return [...planned, ...manifest.filter((m) => m.component?.source && !planned.some((x) => x.page === m.path)).map((m) => ({ page: m.path, places: [{ id: m.component.source, path: m.component.path ?? "." }] }))];
+  const components = manifest.filter((m) => m.component?.source).map((m) => ({ page: m.path, id: m.component.source, path: m.component.path ?? "." }));
+  for (const { page, id, path } of components) {
+    const known = planned.find((x) => x.page === page);
+    if (!known) planned.push({ page, places: [{ id, path }] });
+    // A whole source belongs to a component only when no other one lives there.
+    else if (!known.places.some((x) => x.id === id && x.path === path) && (path !== "." || components.filter((x) => x.id === id).length === 1)) known.places.push({ id, path });
+  }
+  return planned;
 }
 
 const short = (revision) => (/^[0-9a-f]{40}/.test(revision) ? revision.slice(0, 7) + (/-dirty$/.test(revision) ? " with uncommitted changes" : "") : "other files");
@@ -462,20 +471,23 @@ function changes(o) {
   say(first.length ? [...first, "Then run changes again.", ""] : null, "Changed since the last run:",
     ...c.compared.filter((s) => s.files.length).map((s) => `  ${s.id}: ${short(s.from)} → ${short(s.to)}, ${plural(s.files.length, "file")} (${count(s.files, "added")} new, ${count(s.files, "deleted")} gone), e.g. ${listed(s.files.map((f) => f.path))}`),
     c.compared.some((s) => s.files.length) ? null : "  nothing in the sources that were compared",
-    `No changes: ${c.compared.filter((s) => !s.files.length).map((s) => s.id).join(", ") || "none"}`,
+    `No changes: ${c.compared.filter((s) => !s.files.length && !c.unfetched.some((x) => x.id === s.id)).map((s) => s.id).join(", ") || "none"}`,
     c.other.length ? `Not compared here, because only you can fetch them (change-detection.md): ${c.other.join(", ")}` : null,
     c.compared.filter((s) => !s.lines && s.commit).length ? ["The old version isn't here, so lines can't be followed. Try these, then changes again:", ...c.compared.filter((s) => !s.lines && s.commit).flatMap((s) => gitCommands({ dir: s.root }, `fetch --depth 1 origin ${s.commit}`))] : null, "",
     `Pages to look at: ${c.affected.length} of ${c.pages.size}`, ...c.affected.map((a) => `  ${a.page}: ${listed(a.reasons, 4)}`),
     c.edited.length ? `Edited by hand since the last run: ${c.edited.join(", ")}` : null,
     c.moved ? `Citations whose lines only moved: ${c.moved}. next corrects them.` : null,
-    c.uncited ? `Changed code that no page cites: ${plural(c.uncited, "file")}` : null, "", "Nothing was written.");
+    "", "Nothing was written.");
   return 0;
 }
 
 /** Sources that nobody can say anything about before they are fetched. */
 const toFetch = ({ missing, unfetched }) => [
   missing.length ? ["Not here. Fetch them again (sources.md):", ...missing.map((m) => `  ${m.id}: ${m.problem}`)] : null,
-  unfetched.length ? ["Not fetched since the last run, so nobody knows whether they changed. Run:", ...unfetched.flatMap((s) => gitCommands(s, `fetch --depth 1 origin ${s.ref ?? "HEAD"}`, "checkout --quiet --detach FETCH_HEAD"))] : null,
+  ...[["fetch", "Not fetched since the last run, so nobody knows whether they changed. Run:"], ["checkout", "Fetched, but the checkout failed or never ran, so the files here are still the old ones. Run this, and solve what Git reports:"]].map(([step, why]) => {
+    const list = unfetched.filter((s) => s.step === step);
+    return list.length ? [why, ...list.flatMap((s) => gitCommands(s, ...(step === "fetch" ? [`fetch --depth 1 origin ${s.ref ?? "HEAD"}`] : []), "checkout --quiet --detach FETCH_HEAD"))] : null;
+  }),
 ];
 
 const gitCommands = (s, ...rest) => rest.map((r) => `  git -C "${toPosix(s.dir)}" ${r}`);
@@ -505,7 +517,7 @@ function updateProgress(p, update, pages) {
   const why = new Map(isFile(stillRightFile(p.dirs)) ? [...fs.readFileSync(stillRightFile(p.dirs), "utf8").matchAll(/^\W*([\w./-]+\.md)\b\W+(\S.{9,})$/gm)].map((m) => [m[1], m[2].trim()]) : []);
   const changed = [...pages].filter(([page, { text }]) => update.before[page] !== pageKey(text)).map(([page]) => page);
   const gone = Object.keys(update.before).filter((page) => !pages.has(page));
-  const { done } = writingProgress(p.dirs, "updating");
+  const done = pagesSeen(p.dirs, "updating");
   const settled = (page) => changed.includes(page) || gone.includes(page) || why.has(page);
   return { why, changed, gone, settled, open: update.pages.map((x) => x.page).filter((page) => !gone.includes(page) && !(done.includes(page) && settled(page))) };
 }
@@ -542,7 +554,7 @@ function nextUpdate(p, o) {
     return 0;
   }
   say(order.length ? `All ${plural(order.length, "page")} that the changed files affect are done: ${plural(order.filter((x) => changed.includes(x)).length, "page")} updated, ${order.filter((x) => !changed.includes(x) && why.has(x)).length} still right.` : "The changed files affect no page.",
-    "Now the parts that need your judgment, as in step 8 of gravity's SKILL.md: changes in the T0, new and removed sources, wikis and web pages, and the summary pages. Then the changelog, manifest.json and the project skill.",
+    "Now the parts that need your judgment, as in step 8 of gravity's SKILL.md: changes in the T0, new and removed sources, wikis and web pages, and the summary pages. Then complete the changelog, manifest.json and the project skill.",
     `Then run: ${p.command("check")}`);
   return 0;
 }
@@ -621,14 +633,14 @@ function runChecks(p, { final }) {
         compared = { items: claims.items.length, contradictions: count("contradiction"), unsure: count("unsure") };
         judged = { claims, verdicts };
         // Every page was written with its notes in view, and no fact was dropped silently.
-        const wanted = readPagePlan({ dirs, sources: ready, t0 });
+        const wanted = readPagePlan({ dirs, sources: ready, t0, plan });
         if (wanted.absent || wanted.problems.length) errors.push(`the page plan ${show(pagePlanFile(dirs))} is ${wanted.absent ? "missing" : "not right"}. Run: ${p.command("next")}`);
         else {
           planned = wanted.pages;
-          const { done } = writingProgress(dirs);
+          const done = pagesSeen(dirs);
           const order = pageOrder(planned);
           const unseen = order.filter((x) => !done.includes(x));
-          if (unseen.length) errors.push(`${plural(unseen.length, "page")} without ${unseen.length === 1 ? "its" : "their"} notes handed out, e.g. ${unseen.slice(0, 3).join(", ")}. Run: ${p.command("next")}`);
+          if (unseen.length) errors.push(`${plural(unseen.length, "page")} whose notes weren't handed out and read to the end, e.g. ${unseen.slice(0, 3).join(", ")}. Run: ${p.command("next")}`);
           const now = readPages(dirs.kb);
           for (const x of planned) if (!now.has(x.page)) errors.push(`${x.page} is in the page plan, but isn't written`);
           const l = leftovers({ dirs, notes: collectNotes({ dirs, plan, claims, verdicts }), pages: now });
@@ -749,6 +761,8 @@ function finish(o) {
   const written = r.updating ? r.progress.changed.length : r.pages.size;
   history.push({ run, finished, summary: r.updating ? gravity?.summary ?? `${plural(written, "page")} updated.` : `Knowledge base created from ${plural(Object.keys(rest.sources).length, "source")}.`, pages: written });
   writeJson(p.statePath, { ...rest, status: "complete", finished, t0_hash, extends: p.extends, depth: p.set.knowledgebase.depth, completed_steps: [1, 2, 3, 4, 5, 6, 7, 8, 9], history });
+  const manifest = readJson(path.join(dirs.kb, "manifest.json"));
+  writeJson(path.join(dirs.kb, "manifest.json"), { ...manifest, sources: Object.entries(rest.sources).map(([id, { section, revision, status }]) => ({ id, section, revision, status })) });
   // What the next /gravity compares with.
   writeJson(path.join(dirs.state, "provenance.json"), provenanceOf({ pages: r.pages, sources: r.ready, t0: p.t0 }));
   for (const s of r.ready.filter((x) => ["local", "local-git"].includes(x.kind) && (!r.updating || r.update.revisions[x.id]))) {

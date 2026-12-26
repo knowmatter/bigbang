@@ -10,7 +10,7 @@ import { citationsOf, mapFile } from "./verify.mjs";
 const cacheFile = (dirs) => path.join(dirs.notes, "run", "code-map.json");
 
 /** Raise it when the map of an unchanged project would come out different. */
-const VERSION = 1;
+const VERSION = 2;
 /** Code read in full in a standard run, besides start files, in characters. About 60,000 tokens. */
 export const KEY_CHARS = 216_000;
 const KEY_MAX = 60_000;       // a larger file would take the room of several others

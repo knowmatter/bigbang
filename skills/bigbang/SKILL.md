@@ -149,7 +149,7 @@ Use these rather than your tool's own search and file reading for sources: they 
 
 Keep running `<bb> next`. It leads the writing too:
 
-1. **The page plan.** Write `<root>/.bigbang/notes/page-plan.md`: which component, API and database pages this project needs, and the folders or files each one is about. Found another component later? Add it to the plan.
+1. **The page plan.** Write `<root>/.bigbang/notes/page-plan.md`: which component, API and database pages this project needs, and the folders or files each one is about. For a component, name its whole folder. Code that is no component, such as shared packages, gets an `other:` line, so that no large part of the code is overlooked. Found another component later? Add it to the plan.
 2. **One page at a time.** For each page, `next` prints what it must contain and your own notes for it. By now you no longer have most of what you read in view, so **write from these notes, not from memory**, and look up details with `<bb> search` and `<bb> open`. Write the page, then run `next` again.
 3. **What reached no page.** At the end, `next` lists the files whose facts are cited nowhere. Add what a reader would look for. For the rest, say why in `<root>/.bigbang/notes/left-out.md`.
 4. **The second look.** When `<bb> check` finds nothing else wrong, `next` puts what you wrote next to the sources once more: every contradiction and unknown, every statement that only a document or a comment supports, and every one whose names aren't in the lines it cites. For each unknown it adds the parts of the code most likely to answer it, also from files you never opened: read them, because many unknowns turn out to be answered there. Compare the words with the lines, then correct the page, or write in `<root>/.bigbang/notes/second-look.md` why the statement stands. This is where false statements are caught, so don't hurry through it.
@@ -205,6 +205,7 @@ Only if `knowledgebase.html` is true: follow `references/html.md` and write `<ro
 ## Rules that apply throughout
 
 - **Never invent.** Every fact in the KB comes from a source, a convention or a note in the T0, and carries a citation. Mark inferences as `(inferred)` and record their evidence. If a page or section has no source material, leave it out and add it to `open-questions.md`.
+- **A name is not evidence.** What a file, function, setting or job is called tells you where to look, not what it does. Read the code that does it, and write what that code says. If you can't read it, leave it out or list it as unknown.
 - **Read-only towards sources.** Never modify, commit to, or push to a source repo, wiki, database or any system you read from.
 - **Live systems are not sources.** bigbang does not read logs, metrics or tickets to build the KB. It may note identifiers that a live system exposes (log index names, dashboard names, alert rules) when they are in the sources or a quick read-only listing shows them, never data. Don't run commands other than those in `$ command` sources, plus this skill's script and read-only helpers: `git clone`, `git rev-parse`, `git log`, listing files and computing hashes. The one exception is the publish step's `npx bigbang-kb announce`.
 - **Schema, not data.** For databases, read structure only. Never read or copy row data.

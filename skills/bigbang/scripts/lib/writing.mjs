@@ -8,6 +8,7 @@ import { CITATION, endCode, escapeRe, glob, isFile, readJson, sizeOf, withoutBra
 import { listFiles, splitLines } from "./files.mjs";
 import { runDir } from "./packets.mjs";
 import { claimKey } from "./claims.mjs";
+import { CODE_KINDS } from "./codemap.mjs";
 import { REQUIRED_PAGES, citationsOf, covers, normalWords } from "./verify.mjs";
 
 export const pagePlanFile = (dirs) => path.join(dirs.notes, "page-plan.md");
@@ -25,13 +26,15 @@ const clean = (p) => path.posix.normalize(p.trim().replace(/#.*$/, "") || ".").r
 const under = (file, place) => place === "." || file === place || file.startsWith(place + "/");
 
 /**
- * Read the AI's page plan: lines such as "components/orders.md: [shop:services/orders]".
+ * Read the AI's page plan: lines such as "components/orders.md: [shop:services/orders]", and
+ * "other: [shop:packages/ui] shared screens" for code that is no component.
  * Returns {pages: [{page, places: [{id, path}]}], problems, none, absent}.
  */
-export function readPagePlan({ dirs, sources, t0 }) {
+export function readPagePlan({ dirs, sources, t0, plan }) {
   if (!isFile(pagePlanFile(dirs))) return { pages: [], problems: [], none: false, absent: true };
   const pages = [];
   const problems = [];
+  const other = [];
   let none = false;
   const lists = new Map();
   const exists = (id, p) => {
@@ -42,16 +45,37 @@ export function readPagePlan({ dirs, sources, t0 }) {
   };
   for (const l of splitLines(fs.readFileSync(pagePlanFile(dirs), "utf8"))) {
     if (/^\W*none\W+\S.{9,}/i.test(l)) none = true;
-    const m = l.match(/^\W*((?:components|apis|data)\/[a-z0-9][\w./-]*?\.md)\b(.*)$/i);
+    const m = l.match(/^\W*((?:components|apis|data)\/[a-z0-9][\w./-]*?\.md)\b(.*)$/i) ?? l.match(/^\W*(other)\W*?:(.*)$/i);
     if (!m) continue;
     const places = [...m[2].matchAll(REF)].map((r) => ({ id: r[1], path: clean(r[2]) }));
     if (!places.length) problems.push(`${m[1]}: name the folder or file it is about, as [<source>:<path>]`);
     for (const p of places) if (!exists(p.id, p.path)) problems.push(`${m[1]}: [${p.id}:${p.path}] doesn't exist`);
+    if (/^other$/i.test(m[1])) {
+      if (!/\w{3}/.test(m[2].replace(REF, ""))) problems.push(`other: say in a few words what ${m[2].trim() || "it"} is`);
+      other.push(...places);
+      continue;
+    }
     if (pages.some((x) => x.page === m[1])) problems.push(`${m[1]} is listed twice`);
     pages.push({ page: m[1], places });
   }
   if (!pages.length && !none) problems.push('it lists no page. If there is no component, API or database at all, write "none: <why>"');
+  for (const o of other) for (const { page, places } of pages) if (page.startsWith("components/") && places.some((p) => p.id === o.id && p.path !== o.path && under(p.path, o.path))) problems.push(`other: [${o.id}:${o.path}] holds what ${page} is about. Give that page the whole folder, or name only the folders beside it`);
+  if (!none && !problems.length) problems.push(...codeWithoutPage({ plan, pages, other }));
   return { pages, problems, none, absent: false };
+}
+
+/** Sources with much code that no component page is about. A page that names a few files of its component gets few notes, and /gravity can't tell where new code belongs. */
+function codeWithoutPage({ plan, pages, other }) {
+  const owner = ownerIn(pages);
+  return Object.entries(plan.sources).filter(([, s]) => s.section === "project").flatMap(([id, s]) => {
+    const code = s.files.filter((f) => CODE_KINDS.has(f.kind));
+    const free = code.filter((f) => !owner({ id, path: f.path }) && !other.some((o) => o.id === id && under(f.path, o.path)));
+    if (free.length < 10 || free.length <= code.length / 10) return [];
+    const folders = new Map();
+    for (const f of free) { const k = f.path.split("/").slice(0, -1).slice(0, 2).join("/") || "."; folders.set(k, (folders.get(k) ?? 0) + 1); }
+    const list = [...folders].sort((a, b) => b[1] - a[1]);
+    return [`${free.length} of the ${code.length} code files of ${id} belong to no component page: ${list.slice(0, 20).map(([f, n]) => `[${id}:${f}] ${n}`).join(", ")}${list.length > 20 ? ` and ${list.length - 20} more folders` : ""}. Name the whole folder of a component, not single files in it. Is a component missing? Add its page. For code that is no component, such as shared packages, add a line: "other: [${id}:<folder>] <what it is>"`];
+  });
 }
 
 /** What the files suggest: folders that build something, API specs, database folders. */
@@ -222,6 +246,12 @@ export function pageSpec(page) {
 
 /** name: "writing" for /bigbang, "updating" for /gravity. */
 export const writingProgress = (dirs, name = "writing") => readJson(progressFile(dirs, name), { done: [], open: null });
+
+/** The pages whose handouts were read to the end: the code of the last part came back, also for the last page. */
+export function pagesSeen(dirs, name) {
+  const { done, open } = writingProgress(dirs, name);
+  return open?.code ? done.filter((x) => x !== open.page) : done;
+}
 
 /**
  * The next part of a page's notes, or the page that must be written first. The parts of

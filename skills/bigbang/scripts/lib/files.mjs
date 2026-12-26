@@ -187,6 +187,8 @@ const TOOLING = /(^|\/)(\.vscode|\.idea|\.husky|\.changeset)\/|(^|\/)(tsconfig[^
 const MIGRATION = /(^|\/)(migrations?|alembic|flyway|liquibase|db\/migrate)\//i;
 const ROUTE = /(^|\/)[^/]*(route|router|controller|handler|endpoint|resource|resolver|consumer|listener|api)s?[^/]*\.\w+$/i;
 const MODEL = /(^|\/)[^/]*(model|entity|schema)s?[^/]*\.\w+$|(^|\/)(models?|entities|domain)\//i;
+// Screens are never data models, whatever their folder is called.
+const SCREEN = /\.(vue|svelte|astro|tsx|jsx)$/i;
 const ENTRY = /(^|\/)(main|server|app|application|program|startup|manage|wsgi|asgi|cli)\.\w+$|(^|\/)[^/]*Application\.(java|kt)$|(^|\/)cmd\/[^/]+\/[^/]+\.go$/i;
 
 /** What a file is, from its path alone. */
@@ -214,7 +216,7 @@ export function classify(file, components) {
     // A start file sits near the top of its component: src/index.ts, not src/a/b/index.ts.
     if ((ENTRY.test(file) && depth <= 4) || (/(^|\/)index\.\w+$/.test(file) && depth <= 2)) return "entry";
     if (ROUTE.test(file)) return "route";
-    if (MODEL.test(file)) return "model";
+    if (MODEL.test(file) && !SCREEN.test(file)) return "model";
     return "code";
   }
   return DATA_FILE.test(file) ? "data" : "other";

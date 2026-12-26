@@ -110,7 +110,7 @@ Show, in one message:
 - every `$ command` that will run.
 
 Then:
-- **Large change:** if the plan touches more than 60% of the pages, or `knowledgebase.depth` changed, say that a fresh `/bigbang` may give a better result. Let the user choose.
+- **Almost a new project:** if `knowledgebase.depth` changed, or more than half of the sources are new or gone, say that a fresh `/bigbang` may give a better result. Let the user choose. Many affected pages are no reason to ask: they are pages to look at, and often little on them has to change.
 - **`--dry-run`:** stop here.
 - **`$ command` sources:** if any will run and `safety.commands` is `ask`, ask once before running them. On a no, mark them "not checked" and carry on with the rest.
 - **Otherwise** say that you are starting and go on without asking. For runs nobody is watching, see "Unattended runs" below.
@@ -131,7 +131,7 @@ Then set `state.json` `"status": "updating"` and `"gravity": { "started": <now> 
 **Run `<bb> next`** (with `--only <id>`: `<bb> next --source <id>` the first time), and do what it says until it has no more pages.
 
 - It first corrects the citations whose lines only moved, on all pages. It also corrects them in the changelog, and the revisions on `sources.md`.
-- Then it hands out each affected page with the statements to check, the old and new lines, and new files.
+- Then it hands out each affected page with the statements to check, the old and new lines, and new files. `changelog.md` comes with the changed code that no page cites.
 - Update the page. If nothing on it has to change, write down why, in the file it names. `<bb> finish` refuses while a page is open.
 - **If a source can't be fetched,** it asks for a reason. Give one only after you tried, and say it in the report.
 
@@ -153,7 +153,7 @@ For every page, follow `<bigbang>/references/knowledgebase.md` for the format an
 
 ### Step 9: Changelog, project skill and check
 
-1. **Add a changelog entry** at the top of `changelog.md`, in the format from `knowledgebase.md`:
+1. **Add a changelog entry** at the top of `changelog.md`, or complete the one you began in step 8, in the format from `knowledgebase.md`:
    - **What changed in the project** comes first. Write it in plain language, leading with the effect on users or the business. Every item has a citation.
    - Then the pages updated, added and removed, and the source revision ranges.
 2. **Refresh the project skill** if `impact.md` says so. Re-fill the template as in `<bigbang>/references/project-skill.md` and write `<root>/skills/<slug>/SKILL.md`. If `state.install` records an installed copy, reinstall it as in `<bigbang>/references/install.md`.
@@ -204,7 +204,7 @@ gravity may run with nobody watching: a scheduled job, a CI pipeline, or an AI t
 
 ## Rules
 
-All of bigbang's rules apply. Never invent; be read-only towards sources; read schemas only; no secrets in the output.
+All of bigbang's rules apply. Never invent; a name is not evidence, so read the code behind it; be read-only towards sources; read schemas only; no secrets in the output.
 
 In addition:
 

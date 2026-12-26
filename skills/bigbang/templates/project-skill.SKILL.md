@@ -36,6 +36,8 @@ Cited pages that bigbang wrote from the project's documents, configuration and m
 
 The manifest's summaries are the quickest way to find the right page without reading everything. Pages cite their sources as `[<source-id>:<path>#L12]`.
 
+Search in `{{kb_path}}`, not in the whole project folder: `{{root_path}}/.bigbang/notes/` holds working notes of past runs. They can be outdated or wrong, so never answer from them.
+
 Text between `<!-- human -->` and `<!-- /human -->` on a page was written by the team. It is authoritative context.
 
 ### The source code

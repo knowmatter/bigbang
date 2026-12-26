@@ -281,7 +281,7 @@ What the team should settle or write down. Start with a sentence for non-technic
 - **Contradictions:** two places in the sources disagree. Cite both sides, say which one the code or config supports, and what needs fixing. Every conflict with the verdict `contradiction` is here. One you find while writing belongs here too.
 - **Not a contradiction:** two programs or environments with their own settings, an old and a new way that both still work, or a detail that one place leaves out. If it matters, it belongs on the page of that component.
 - **Unknown:** something a reader needs, that someone in the team could answer, and that no source answers. **Search first, in at least two ways, and open the code that uses it.** Documents are often silent where the code isn't. End the item with `Searched: "…", "…"`, the words exactly as you searched them. Conflicts with the verdict `unsure` belong here too. If the search finds the answer, it isn't a question: put the answer on its page.
-- **Not read:** sources that failed, and material left out that could matter, such as files over the reading limit.
+- **Not read:** sources that failed, and material left out that could matter, such as files over the reading limit. Code that is only on the map isn't listed here: `sources.md` counts it. So "None." doesn't mean that every file was read, and don't write that.
 - Name who could answer, if the owners are known.
 - **Not here:** what is missing from bigbang's own setup, such as "the T0 has no environments": say that in the report. And questions nobody in the team would ask, such as whether a version is the newest one.
 
@@ -392,6 +392,8 @@ Written last, after the pages. Leave `hash` out: `<bb> check` fills it in. The f
 - `corrected_by`: the T0 key whose `notes` overrode an inference, or `null`.
 
 `/gravity` keeps these values unless new evidence changes them (`impact.md`).
+
+`<bb> finish` fills in `sources` from `state.json`, so the revisions are always those of the last run.
 
 `kind` is one of:
 

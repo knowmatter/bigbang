@@ -7,7 +7,7 @@ Which pages to update, add and delete. The aim is to rewrite as few pages as pos
 **In Git sources and local folders, `<bb> changes` works this out:**
 - every page that cites changed lines, a file that is gone, or a folder whose contents changed;
 - files that explain the system (docs, specs, build, pipelines, deployment, config, start files), for the pages about them, cited or not;
-- new code, for the page of its component. Changed code that no page cites is only named.
+- new code, for the page of its component. Changed code that no page cites comes with `changelog.md`, because users may notice it too.
 
 Changes in tests and generated files count only when a page cites them.
 
@@ -106,5 +106,5 @@ When `knowledgebase.html` is true, rebuild the HTML for every page written, adde
 
 ## 8. Sanity check before planning
 
-- **Large change:** if more than 60% of pages are marked, recommend a fresh `/bigbang` in the plan. More than half the sources changed counts too. The user decides; unattended runs never rebang.
+- **Almost a new project:** if the depth changed, or more than half of the sources are new or gone, recommend a fresh `/bigbang` in the plan. The user decides; unattended runs never rebang. The number of marked pages doesn't matter: they are pages to look at, not to rewrite.
 - **Empty update list:** if something changed but no page is marked, only write `sources.md`, the state, and a short changelog entry, e.g. "No changes affecting the knowledge base." Or skip the entry if nothing user-visible happened.

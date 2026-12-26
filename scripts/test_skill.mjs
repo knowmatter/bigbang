@@ -14,7 +14,7 @@ const BB = path.join(REPO, "skills", "bigbang", "scripts", "bb.mjs");
 const lib = (name) => import(pathToFileURL(path.join(REPO, "skills", "bigbang", "scripts", "lib", name)).href);
 const T0 = await lib("t0.mjs");
 const { redactLines } = await lib("redact.mjs");
-const { glob } = await lib("util.mjs");
+const { glob, lfHash } = await lib("util.mjs");
 const { classify, isExcluded, sortFiles } = await lib("files.mjs");
 const { areasOf, buildMap, markKeyCode, outline, readMap } = await lib("codemap.mjs");
 const { verifyProject, REQUIRED_PAGES, citationsOf, mapCitations } = await lib("verify.mjs");
@@ -710,6 +710,21 @@ test("code that belongs to no component gets its own table, also after /gravity"
   assert.equal(p.read("knowledgebase/architecture.md").match(/## Where the other code is/g).length, 1);
 });
 
+test("a page plan that leaves much of the code to no page is sent back", async () => {
+  const p = hub({ depth: "quick" });
+  const files = (folder, n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${folder}/part${i}.js`, `export function part${i}(o) { if (o) return o; }\n`]));
+  write(p.repo, { ...files("src/orders", 12), ...files("packages/money", 11) });
+  await runTo(p);
+  const plan = async (text) => { write(p.root, { ".bigbang/notes/page-plan.md": text }); return p.bb("next"); };
+  const few = await plan("components/orders.md: [shop:src/index.js] [shop:src/orders/part1.js]\n");
+  assert.equal(few.code, 1);
+  assert.match(few.out, /24 of the 26 code files of shop belong to no component page: \[shop:packages\/money\] 11, \[shop:src\/orders\] 11, /);
+  // Saying "it is something else" about the component's own folder is no way out.
+  assert.match((await plan("components/orders.md: [shop:src/index.js]\nother: [shop:src] the rest of the shop\nother: [shop:packages] sums of money\n")).out, /\[shop:src\] holds what components\/orders\.md is about/);
+  assert.match((await plan("components/orders.md: [shop:src]\nother: [shop:packages/money]\n")).out, /other: say in a few words what \[shop:packages\/money\] is/);
+  assert.match((await plan("components/orders.md: [shop:src]\nother: [shop:packages/money] sums of money, for all services\n")).out, /^Page \d+ of \d+: components\/orders\.md/);
+});
+
 test("a fact that a page already has is named so on the next one, and parts stay put", async () => {
   const p = hub();
   await p.bb("start", "shop"); p.record();
@@ -1014,6 +1029,18 @@ test("/gravity ends only when every affected page was looked at, and lost lines 
   assert.equal(end.code, 0, end.out);
 });
 
+test("the last handout counts only when its code comes back", async () => {
+  const p = await finished();
+  p.commit({ "src/rules.js": RULES.slice(0, 7) });
+  p.state(updating);
+  await p.bb("next");
+  write(p.file("knowledgebase"), { "operations.md": page("operations", "The shop starts here. [shop:src/index.js#L1-L2]") });
+  assert.match((await p.bb("finish")).out, /1 page that the changes affect is still open: operations\.md\. Run: .* next/);
+  assert.match((await p.bb("next")).out, /^All 1 page that the changed files affect are done: 1 page updated/);
+  const end = await p.bb("finish");
+  assert.equal(end.code, 0, end.out);
+});
+
 test("/gravity keeps a page that somebody edited by hand, and says so", async () => {
   const p = await finished();
   const hash = () => JSON.parse(p.read("knowledgebase/manifest.json")).pages.find((x) => x.path === "platforms.md").hash;
@@ -1042,6 +1069,45 @@ test("/gravity asks for what wasn't fetched, and goes on without it only with a 
   const end = await p.bb("finish");
   assert.equal(end.code, 0);
   assert.match(end.out, /not compared, so nobody knows whether they changed: shop \(no access today\)/);
+});
+
+test("/gravity doesn't take a failed checkout for an unchanged source", async () => {
+  const p = await finished();
+  const last = JSON.parse(p.read(".bigbang/state.json")).sources.shop.revision;
+  // The new version was fetched, but the files here are still the old ones.
+  write(p.repo, { ".git/FETCH_HEAD": `${"a".repeat(40)}\t\tbranch 'main' of https://example.com/shop\n` });
+  const { out } = await p.bb("changes");
+  assert.match(out, /^Fetched, but the checkout failed or never ran[^\n]*\n {2}git -C ".*shop@main" checkout --quiet --detach FETCH_HEAD\nThen run changes again\./);
+  assert.match(out, /No changes: app, guide\n/);
+  p.state(updating);
+  assert.equal((await p.bb("next")).code, 1);
+  // Fetched, and nothing was new.
+  write(p.repo, { ".git/FETCH_HEAD": `${last}\t\tbranch 'main' of https://example.com/shop\n` });
+  assert.match((await p.bb("next")).out, /^The changed files affect no page/);
+});
+
+test("/gravity hands out changed code that no page cites with the changelog, and knows a component by its folder", async () => {
+  const p = await finished();
+  // From before the page plan had to name whole folders: one file, while the manifest has the folder.
+  const map = p.read(".bigbang/code-map.jsonl").split("\n");
+  map[0] = JSON.stringify({ ...JSON.parse(map[0]), pages: { "components/shop.md": ["shop:src/index.js"] } });
+  write(p.root, { ".bigbang/code-map.jsonl": map.join("\n") });
+  write(p.file("knowledgebase"), { "components/shop.md": page("Shop", "It starts here. [shop:src/index.js#L1-L2]") });
+  const manifest = JSON.parse(p.read("knowledgebase/manifest.json"));
+  manifest.pages.push({ path: "components/shop.md", title: "Shop", hash: lfHash(p.file("knowledgebase/components/shop.md")), component: { source: "shop", path: "src" } });
+  manifest.sources = [{ id: "shop", section: "project", revision: "old", status: "read" }];
+  write(p.file("knowledgebase"), { "manifest.json": JSON.stringify(manifest) });
+  const head = p.commit({ "src/gifts.js": ["export function giftCard(sum) {", "  if (sum > 100) throw new Error('too much');", "  return sum;", "}"], "src/rules.js": RULES.map((l, i) => (i === 4 ? "  return order.age < RETURN_DAYS;" : l)) });
+  assert.match((await p.bb("changes")).out, /components\/shop\.md: 1 new code file\n[\s\S]*changelog\.md: changes in 2 code files that no page cites/);
+  p.state(updating);
+  const { shown } = await dealWith(p);
+  assert.match(shown.get("changelog.md"), /New file: shop:src\/gifts\.js\n[\s\S]*\+ 2\t {2}if \(sum > 100\)/);
+  // Pages cite this file, but not the line that changed.
+  assert.match(shown.get("changelog.md"), /Changed file: shop:src\/rules\.js\n {4}- 5\t.*<= RETURN_DAYS;\n {4}\+ 5\t.*< RETURN_DAYS;/);
+  const end = await p.bb("finish");
+  assert.equal(end.code, 0, end.out);
+  assert.match(p.read("knowledgebase/components/shop.md"), /\| `shop:src` \| \d+ \|/);
+  assert.equal(JSON.parse(p.read("knowledgebase/manifest.json")).sources.find((s) => s.id === "shop").revision, head);
 });
 
 test("/gravity follows a folder without Git by its hashes, and work that isn't committed", async () => {
@@ -1234,6 +1300,7 @@ test("globs, file kinds and citations", async () => {
   assert.equal(kind(".github/workflows/publish-swagger.yml"), "ci");
   assert.deepEqual(["README.md", "apps/web/src/main.ts", "apps/web/src/a/b/c/main.ts", ".github/workflows/ci.yml", "charts/x/templates/a.yaml", "src/orders.controller.ts", "test/a.ts", "apps/web/src/pages/settings/User.vue", "config/app.ts"].map(kind),
     ["docs", "entry", "code", "ci", "deploy", "route", "test", "code", "config"]);
+  assert.deepEqual(["src/domain/order.ts", "apps/web/src/components/Domain/OrderCard.vue"].map(kind), ["model", "code"]);
   assert.deepEqual(citationsOf("x [shop:a.md#L1-L2] `[shop:no.md]` [note: hi] [T0:project.name] [a:b](c.md)\n```\n[shop:no.md]\n```").map((c) => c.raw), ["[shop:a.md#L1-L2]", "[T0:project.name]"]);
 });
 
