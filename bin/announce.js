@@ -26,6 +26,7 @@ const LIMITS = {
   bundleBytes: 50 * 1024 * 1024,
   pageBytes: 2 * 1024 * 1024,
   pages: 5000,
+  codeFiles: 200_000,
 };
 
 const PROBE_TIMEOUT_MS = 1000;
@@ -107,6 +108,23 @@ function stripCredentials(url) {
 // ---------------------------------------------------------------------------
 // The bundle
 
+/** The map of the project's code, or null for a knowledge base from before it. */
+function readCodeMap(file, slug) {
+  if (!fs.existsSync(file)) return null;
+  let entries;
+  try {
+    entries = fs.readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+  } catch {
+    throw new AnnounceError(`${slug}: .bigbang/code-map.jsonl isn't valid. Run /gravity ${slug} to make a new one.`, EXIT.local);
+  }
+  const [about, ...files] = entries;
+  if (!about || about.bigbang_code_map !== 1) return null;
+  if (files.length > LIMITS.codeFiles) {
+    throw new AnnounceError(`${slug}: the code map has ${files.length} files, more than the ${LIMITS.codeFiles} a universe accepts. Exclude what you don't need in T0.yaml.`, EXIT.local);
+  }
+  return { read_known: about.read_known, sources: about.sources, files };
+}
+
 function buildPublication(hub, slug, version) {
   const dir = path.join(hub, "projects", slug);
   const t0Path = path.join(dir, "T0.yaml");
@@ -141,6 +159,8 @@ function buildPublication(hub, slug, version) {
     context: readSkillContext(path.join(dir, "skills", slug, "SKILL.md")),
     pages,
   };
+  const codeMap = readCodeMap(path.join(dir, ".bigbang", "code-map.jsonl"), slug);
+  if (codeMap) publication.code_map = codeMap;
   return publication;
 }
 

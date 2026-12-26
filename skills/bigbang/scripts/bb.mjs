@@ -11,9 +11,10 @@ import { compareWithLast, kindOf, lastText, layout, listSources, loadT0, locateT
 import { resolveSources } from "./lib/files.mjs";
 import { DEFAULT_CHARS, FRAME, loadPlan, nextPacket, readingStatus, skipFiles, updatePlan } from "./lib/packets.mjs";
 import { formatSearch, openFile, readOpened, readSearches, search } from "./lib/search.mjs";
+import { areaLines, areaRows, countCode, loadMap, plannedIn, readMap, readStates, withKept, writeCodeBlock, writeMap } from "./lib/codemap.mjs";
 import { BATCH, collectClaims, loadClaims, readVerdicts, verdictFile } from "./lib/claims.mjs";
 import { REQUIRED_PAGES, checkHtml, checkJudged, checkListed, checkManifest, checkPages, checkQuestions, checkWording, readPages, readQuestions, readingBlock, receiptFile, writeReadingBlock, writeReceipt } from "./lib/verify.mjs";
-import { LEFT_BATCH, assignNotes, checkTeamQuestions, collectNotes, leftovers, nextPage, noteLines, pageHints, pageOrder, pagePlanFile, pageSpec, readPagePlan, splitParts, teamFile, unusedFile, writingProgress } from "./lib/writing.mjs";
+import { LEFT_BATCH, assignNotes, checkTeamQuestions, collectNotes, leftovers, nextPage, noteLines, ownerIn, pageHints, pageOrder, pagePlanFile, pageSpec, readPagePlan, splitParts, teamFile, unusedFile, writingProgress } from "./lib/writing.mjs";
 import { addEvidence, formatReview, reviewFile, reviewItems } from "./lib/review.mjs";
 import { redactLines } from "./lib/redact.mjs";
 
@@ -251,6 +252,7 @@ function sayBlocked(p, source, b, o) {
 
 function sayPacket(p, source, packet, o, plan, status) {
   const kinds = new Map(plan.sources[source.id].files.map((f) => [f.path, f]));
+  const code = packet.units.some((u) => ["entry", "code", "route", "model"].includes(kinds.get(u.path)?.kind));
   const docs = packet.units.some((u) => ["docs", "changelog"].includes(kinds.get(u.path)?.kind));
   const out = [
     `Packet ${packet.n} of ${source.id}: ${plural(packet.units.length, "file")}. ${packet.more ? `About ${packet.about} more ${packet.about === 1 ? "packet" : "packets"} in this source.` : "The last one of this source."}`,
@@ -263,6 +265,7 @@ function sayPacket(p, source, packet, o, plan, status) {
   out.push("--- end of the packet ---",
     `Write your notes to ${show(packet.file)}:`,
     `- For every file above, the facts a page would need, each with its line: "- Starts on port 8080 [${source.id}:src/main.ts#L12]". A file without any: "- [${source.id}:<path>]: nothing relevant".`,
+    code ? "- For code: what it does and decides, in the order it happens: rules, limits, states, what happens on an error, what it calls or sends. Not how each line works." : null,
     docs ? '- CHECK: "<the document\'s own words>" [place], for each claim in a document that code or config can confirm or refute: supported versions and features, defaults, ports, encryption, limits, who may do what, how something works. What you read in code or config is a fact, not a claim.' : null,
     '- "CONFLICT: <what disagrees> [place] [place]" when two places can\'t both be true. You will be asked to settle each one, so don\'t mark places that agree or two things that are simply different.',
     `If your tool cut this output, run: ${nextCommand(p, o)} --again --max-chars 8000`);
@@ -293,9 +296,14 @@ function sayClaims(p, claims, open) {
 }
 
 /** What the script itself knows for a page, so the AI doesn't have to collect it. */
-function known(p, page, pages) {
+function known(p, page, pages, mapped) {
   const table = () => [...pages].filter(([f]) => f !== page).map(([f, { text }]) => { const g = (k) => text.match(new RegExp(`^${k}:\\s*(.*)$`, "m"))?.[1] ?? ""; return `  ${f} | ${g("title")} | ${g("summary")}`; });
   const summaries = () => Object.keys(p.state.sources).map((id) => path.join(p.dirs.notes, `${id}.md`)).filter(isFile).flatMap((f) => [`--- ${path.basename(f)}`, ...fs.readFileSync(f, "utf8").trim().split(/\r?\n/).filter((l) => l.trim())]);
+  if (page.startsWith("components/")) {
+    const { map, states, owner } = mapped();
+    const rows = areaRows({ map, states, belongs: (f) => owner(f) === page });
+    return rows.length ? ["The code of this component, most logic first (folder | files | read | main names). The script puts this table on the page, so don't copy it. Open what the page needs to explain:", ...areaLines(rows)] : [];
+  }
   if (page === "architecture.md" || page === "overview.md") return ["Your summaries of the sources:", ...summaries()];
   if (page === "index.md" || page === "glossary.md") return ["The pages, with title and summary:", ...table()];
   if (page === "sources.md") return ["The sources, from state.json:", ...redactLines(Object.entries(p.state.sources).map(([id, s]) => `  ${id} | ${s.section} | ${s.from ?? ""} | ${s.revision ?? ""} | ${s.status}${s.reason ? `: ${s.reason}` : ""}`)), "check adds the \"What was read\" section."];
@@ -326,9 +334,11 @@ function sayWriting(p, { ready, plan, claims, verdicts, max, again, code }) {
   const assigned = assignNotes({ notes, planned: planned.pages, order, plan });
   // Everything that is handed out counts, or the AI's tool cuts off the end.
   const room = (page) => Math.max(1500, max - sizeOf(pageSpec(page)) - 1800);
+  let made;
+  const mapped = () => (made ??= codeOf(p, { ready, plan, planned: planned.pages, pages }));
   const lines = (page) => {
     const facts = assigned.get(page);
-    return [...known(p, page, pages), ...(facts.length ? ["Your notes for this page:", ...noteLines({ notes: facts, pages, page })] : [])];
+    return [...known(p, page, pages, mapped), ...(facts.length ? ["Your notes for this page:", ...noteLines({ notes: facts, pages, page })] : [])];
   };
   const n = nextPage({ dirs, order, exists: (page) => pages.has(page), lines, room, again, code });
   if (n.unseen) return sayUnseen(`the notes for ${n.unseen}`, p.command("next"), code);
@@ -402,6 +412,15 @@ function sayReview(p, { review, ready, max }) {
 // ---------------------------------------------------------------------------
 // check and finish
 
+/** The code map, how much of each file was read, and which component page a file belongs to. */
+function codeOf(p, { ready, plan, planned, pages, old = null, fresh = false }) {
+  const map = withKept(loadMap({ sources: ready, t0: p.t0, dirs: p.dirs, fresh }), old, Object.keys(p.state.sources));
+  const full = plan ? Object.keys(plan.sources).flatMap((id) => readingStatus(plan, p.dirs, id).read.map((f) => `${id}:${f}`)) : [];
+  const was = (state) => (old?.files ?? []).filter((f) => f.read === state).map((f) => f.file);
+  const states = readStates({ map, full: new Set([...full, ...was("full")]), opened: [...readOpened(p.dirs).map((x) => x.file), ...was("part")], pages });
+  return { map, states, owner: ownerIn(planned) };
+}
+
 const readingOf = (plan, dirs) =>
   Object.fromEntries(Object.entries(plan.sources).map(([id, s]) => {
     const r = readingStatus(plan, dirs, id);
@@ -426,6 +445,8 @@ function runChecks(p, { final }) {
   let facts = previous?.facts ?? null;
   let reviewed = previous?.reviewed ?? null;
   let review = null;
+  let code = null;
+  let planned = null;
   let judged = null;
   const seenFiles = new Set(readOpened(dirs).map((x) => x.file));
   if (!updating) {
@@ -451,15 +472,16 @@ function runChecks(p, { final }) {
         compared = { items: claims.items.length, contradictions: count("contradiction"), unsure: count("unsure"), dropped: claims.dropped };
         judged = { claims, verdicts };
         // Every page was written with its notes in view, and no fact was dropped silently.
-        const planned = readPagePlan({ dirs, sources: ready, t0 });
-        if (planned.absent || planned.problems.length) errors.push(`the page plan ${show(pagePlanFile(dirs))} is ${planned.absent ? "missing" : "not right"}. Run: ${p.command("next")}`);
+        const wanted = readPagePlan({ dirs, sources: ready, t0 });
+        if (wanted.absent || wanted.problems.length) errors.push(`the page plan ${show(pagePlanFile(dirs))} is ${wanted.absent ? "missing" : "not right"}. Run: ${p.command("next")}`);
         else {
+          planned = wanted.pages;
           const { done } = writingProgress(dirs);
-          const order = pageOrder(planned.pages);
+          const order = pageOrder(planned);
           const unseen = order.filter((x) => !done.includes(x));
           if (unseen.length) errors.push(`${plural(unseen.length, "page")} without ${unseen.length === 1 ? "its" : "their"} notes handed out, e.g. ${unseen.slice(0, 3).join(", ")}. Run: ${p.command("next")}`);
           const now = readPages(dirs.kb);
-          for (const x of planned.pages) if (!now.has(x.page)) errors.push(`${x.page} is in the page plan, but isn't written`);
+          for (const x of planned) if (!now.has(x.page)) errors.push(`${x.page} is in the page plan, but isn't written`);
           const l = leftovers({ dirs, notes: collectNotes({ dirs, plan, claims, verdicts }), pages: now });
           facts = { files: l.files, leftOut: l.leftOut };
           review = reviewItems({ pages: now, sources: ready, t0, dirs });
@@ -472,9 +494,19 @@ function runChecks(p, { final }) {
 
   // The pages. In a /gravity run, only pages written in this run can block it.
   const written = updating ? new Set([...(state.gravity?.pages_written ?? []), "changelog.md"]) : null;
-  if (isFile(path.join(dirs.kb, "sources.md")) && reading && !updating) writeReadingBlock(dirs.kb, readingBlock(reading, compared, facts, reviewed));
-  const pages = readPages(dirs.kb);
   const mine = (page) => !written || page === "manifest.json" || written.has(page.replace(/^html\/(.*)\.html$/, "$1.md"));
+  // Where the code is, and how much of it was read. Written by the script, so the numbers are right.
+  const old = updating ? readMap(dirs.state) : null;
+  if (updating) planned = plannedIn(old);
+  if (planned && ready.length) {
+    const now = readPages(dirs.kb);
+    code = codeOf(p, { ready, plan: updating ? null : loadPlan(dirs), planned, pages: now, old, fresh: updating || final });
+    for (const { page } of planned) if (page.startsWith("components/") && now.has(page) && mine(page)) writeCodeBlock(now.get(page).file, areaRows({ ...code, belongs: (f) => code.owner(f) === page }));
+  }
+  // A knowledge base from before the map: nobody wrote down which files were read in full.
+  const counted = code && (!updating || old) ? countCode(code) : previous?.code ?? null;
+  if (isFile(path.join(dirs.kb, "sources.md")) && reading && !updating) writeReadingBlock(dirs.kb, readingBlock(reading, compared, facts, reviewed, counted));
+  const pages = readPages(dirs.kb);
   const add = (list) => { for (const x of list) (mine(x.page) ? errors : warnings).push(`${x.page}: ${x.message}`); };
   for (const f of REQUIRED_PAGES) if (!pages.has(f)) errors.push(`${f} is missing`);
   const sourceIds = new Set(Object.keys(state.sources ?? {}));
@@ -507,7 +539,7 @@ function runChecks(p, { final }) {
   // Last, when nothing else is wrong: each correction changes what there is to look at.
   const lookAgain = !errors.length && review?.open.length > 0;
   if (lookAgain) errors.push(`${plural(review.open.length, "open question or statement", "open questions and statements")} without a second look. Run: ${p.command("next")}`);
-  return { errors, warnings, reading, compared, facts, reviewed, review, lookAgain, pages, updating, previous };
+  return { errors, warnings, reading, compared, facts, reviewed, review, lookAgain, code, counted, planned, pages, updating, previous };
 }
 
 function sayProblems({ errors, warnings }, p) {
@@ -551,6 +583,8 @@ function finish(o) {
   writeText(path.join(dirs.state, "T0.last.yaml"), lastText(p));
   const t0_hash = lfHash(path.join(dirs.state, "T0.last.yaml"));
 
+  const code_map = r.code ? writeMap({ stateDir: dirs.state, ...r.code, planned: r.planned, generated: finished, counted: Boolean(r.counted) }) : null;
+
   const { gravity, ...rest } = state;
   const opened = new Set(readOpened(dirs).map((x) => x.file));
   for (const [id, s] of Object.entries(rest.sources)) {
@@ -565,7 +599,7 @@ function finish(o) {
   history.push({ run, finished, summary: r.updating ? gravity?.summary ?? `${plural(written, "page")} updated.` : `Knowledge base created from ${plural(Object.keys(rest.sources).length, "source")}.`, pages: written });
   writeJson(p.statePath, { ...rest, status: "complete", finished, t0_hash, extends: p.extends, depth: p.set.knowledgebase.depth, completed_steps: [1, 2, 3, 4, 5, 6, 7, 8, 9], history });
   writeReceipt(dirs.state, {
-    run, finished, t0_hash, depth: p.set.knowledgebase.depth, reading: r.reading, compared: r.compared, facts: r.facts, reviewed: r.reviewed, searches: [...searches.values()],
+    run, finished, t0_hash, depth: p.set.knowledgebase.depth, reading: r.reading, compared: r.compared, facts: r.facts, reviewed: r.reviewed, code: r.counted, code_map, searches: [...searches.values()],
     questions: { contradictions: count("Contradictions"), unknown: count("Unknown"), not_read: count("Not read") },
     pages: Object.fromEntries([...r.pages].map(([page, { file }]) => [page, lfHash(file)])),
   });
@@ -574,6 +608,7 @@ function finish(o) {
   say("The run is complete. For your report:",
     `  Pages: ${r.pages.size}, starting at ${show(path.join(dirs.kb, "index.md"))}`,
     r.updating ? null : `  Read: ${total.read} of the ${total.must} files to read, out of ${total.files} in the sources; ${total.skipped} skipped with a reason, ${total.cut} over the limit; ${opened.size} more opened for details`,
+    r.counted?.files ? `  Code: ${r.counted.full} of ${r.counted.files} code files read in full, ${r.counted.part} in part, ${r.counted.mapped} only on the code map. Say so in your report` : null,
     r.updating && !r.reading ? "  How much was read isn't known: the knowledge base was built without bigbang's script." : null,
     r.compared && !r.updating ? `  Claims compared: ${r.compared.items}, contradictions: ${r.compared.contradictions}, unsure: ${r.compared.unsure}` : null,
     r.facts && !r.updating ? `  Files with facts: ${r.facts.files}, of which ${r.facts.leftOut} left out on purpose` : null,

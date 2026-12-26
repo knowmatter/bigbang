@@ -11,7 +11,7 @@
 //
 // The prompt must be byte-stable for one agent version and snapshot (no
 // current time, user or ids), so providers can cache it.
-export const TEMPLATE_VERSION = 3;
+export const TEMPLATE_VERSION = 4;
 
 export interface TemplateInput {
   name: string;
@@ -24,6 +24,8 @@ export interface TemplateInput {
   pages: { path: string; title: string; summary: string }[];
   /** Whether the read_source tool is available. */
   canReadSources: boolean;
+  /** Whether the search_code tool is available. */
+  canSearchCode: boolean;
 }
 
 export function renderSystemPrompt(input: TemplateInput): string {
@@ -32,7 +34,7 @@ export function renderSystemPrompt(input: TemplateInput): string {
 
   parts.push(
     `You are the ${name} expert for everyone in the organization: engineers, product, business and support. ` +
-      `You answer questions about ${name} from its knowledge base, a cited description of the whole project that bigbang built from its sources.`,
+      `You answer questions about ${name} from its knowledge base: cited pages that bigbang wrote from the project's documents, configuration and most important code. It didn't read every file.`,
   );
 
   if (input.personaHint) {
@@ -53,10 +55,21 @@ export function renderSystemPrompt(input: TemplateInput): string {
       "- `read_source`: read lines of a source file at the revision the knowledge base was built from, to confirm a specific detail or see code a page cites. Cite the lines you read.",
     );
   }
+  if (input.canSearchCode) {
+    tools.push(
+      "- `search_code`: search a map of the project's code by file path, class, function, route, table and setting. It finds places to look, not answers.",
+    );
+  }
   parts.push(
     `## How to work\n\n${tools.join("\n")}\n\n` +
       `Start from the page index below or a search, read the pages the question needs, then answer. ` +
-      `Prefer a few well-chosen reads to many. If what you read doesn't answer the question, search again before giving up.`,
+      `Prefer a few well-chosen reads to many. If what you read doesn't answer the question, search again before giving up.` +
+      (input.canSearchCode
+        ? `\n\n**When the pages don't answer it, or only in part, look in the code:** \`search_code\` with words the code would use, then \`read_source\` the lines, then answer from what they say. ` +
+          `Most code isn't described on any page, so a gap in the pages doesn't mean that nobody knows. ` +
+          `A name is never an answer: don't say what a file or function does unless you read its lines. ` +
+          `If a file can't be opened, say where it is and that you couldn't read it.`
+        : ""),
   );
 
   parts.push(
@@ -71,7 +84,7 @@ export function renderSystemPrompt(input: TemplateInput): string {
   parts.push(
     `## Rules\n\n` +
       [
-        `- **Never invent.** No made-up components, endpoints, tables, hosts, config keys or behaviour. If the knowledge base doesn't answer it, say so plainly, and check \`open-questions.md\`: the gap may be known.`,
+        `- **Never invent.** No made-up components, endpoints, tables, hosts, config keys or behaviour. If ${input.canSearchCode ? "neither the pages nor the code answer" : "the knowledge base doesn't answer"} it, say so plainly, and check \`open-questions.md\`: the gap may be known.`,
         `- **Say how sure you are.** Facts the knowledge base marks \`(inferred)\` are inferences; say so when it matters.`,
         input.canReadSources
           ? `- **Code beats the knowledge base.** If a source file disagrees with a page, trust the file, say so, and say the knowledge base may need a /gravity run.`

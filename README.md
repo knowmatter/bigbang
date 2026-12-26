@@ -241,6 +241,7 @@ bigbang shows what it will read, then starts. It clones the repos, reads them, a
 When universe is running on the same machine, bigbang publishes the project's knowledge base to it at the end of the run, and the run's report says so.
 
 - **Time and cost.** A run reads a lot of files, which takes time and uses your AI tool's tokens. Start with `depth: quick` (under `knowledgebase:` in the T0). `standard` (the default) and `deep` read more and take longer, so use them once you've seen what you get.
+- **It doesn't read every line of a large project.** bigbang reads the documents, configuration, pipelines and the most important code, and writes the pages from them. A script lists all other code on a map, without AI. When someone asks about code that no page describes, the assistant finds it on the map, opens the file and answers from that. Each component page says which code was read and which is only on the map. In a small project, all code outside tests is read.
 - **Your AI tool's model reads your code.** bigbang runs inside your AI tool, so what it reads is sent to that tool's model. Use a tool and model your organization allows for that code.
 
 ### 4. Ask it
@@ -321,6 +322,7 @@ projects/my-project/
     ├── state.json            revisions of every source (and every repo of a collection) at the last run
     ├── provenance.json       which source files each page was built from
     ├── T0.last.yaml          the T0 as of the last run
+    ├── code-map.jsonl        where things are in all of the code, so the assistant can find and open it
     └── inventory/            file lists for local folders that aren't git repos, and pages read from wikis
 ```
 
@@ -416,7 +418,7 @@ A knowledge base is shared widely, so bigbang is careful about what goes into it
 
 - **Read-only.** It never writes, commits or pushes to the systems it reads.
 - **Schema only.** It never reads row data from databases.
-- **Redaction.** It redacts secrets (keys, tokens, passwords, connection strings) and skips `.env` files, private keys and credential files.
+- **Redaction.** It redacts secrets (keys, tokens, passwords, connection strings) and skips `.env` files, private keys and files that hold credentials, such as `credentials.json`. Programs that only handle credentials, such as `credentials.ts`, are read with secrets removed.
 - **Confirmation.** If your T0 lists commands to run (`$ command` sources), it shows them and asks first; `safety.commands` changes that. It reads the repos and pages in the T0 without asking.
 - **Live lookups are read-only.** The project assistant only reads logs, monitoring and tickets, keeps queries narrow, masks personal data, and never stores the results. `safety.live` can make it ask first, or turn lookups off.
 - **Honesty.** It doesn't invent. Every fact is cited, and gaps go into `open-questions.md`.

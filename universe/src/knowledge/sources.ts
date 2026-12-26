@@ -15,12 +15,14 @@
 //   holds credentials only if the admin mounted some (UNIVERSE_GIT_HOME);
 // - paths are normalized: no `..`, absolute paths or backslashes; symlinks
 //   are refused; bigbang's built-in excludes (.env, keys, ...) always apply;
+// - passwords, keys and tokens in a file are replaced before an agent sees it;
 // - sizes, lines and time are capped.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { Excludes } from "./excludes.js";
+import { redactLines } from "./redact.js";
 import { sourceFileUrl } from "./source-urls.js";
 import type { ProjectContext } from "./store.js";
 
@@ -185,7 +187,8 @@ export class SourceReader {
     const content = await run(["cat-file", "blob", object], MAX_FILE_BYTES + 1024);
     if (content.subarray(0, 8000).includes(0)) return fail(`${filePath} is a binary file.`);
 
-    const lines = content.toString("utf8").replace(/\r\n/g, "\n").split("\n");
+    // All lines, not only the ones asked for: a private key can start above them.
+    const lines = redactLines(content.toString("utf8").replace(/\r\n/g, "\n").split("\n"));
     if (lines.at(-1) === "") lines.pop();
     const total = lines.length;
     const start = Math.max(1, request.startLine ?? 1);

@@ -1,6 +1,7 @@
 // Drizzle table definitions, used for typed queries. The tables themselves are
 // created by src/db/migrations.ts; keep both in step. The full-text table
-// page_sections_fts is queried with raw SQL in knowledge/store.ts.
+// page_sections_fts and code_files_fts are queried with raw SQL in
+// knowledge/store.ts.
 import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const instance = sqliteTable("instance", {
@@ -60,6 +61,15 @@ export const pageSections = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.snapshotId, t.path, t.sectionSlug] })],
 );
+
+export const codeFiles = sqliteTable("code_files", {
+  id: integer("id").primaryKey(),
+  snapshotId: text("snapshot_id").notNull(),
+  sourceId: text("source_id").notNull(),
+  path: text("path").notNull(),
+  logic: integer("logic").notNull(),
+  entryJson: text("entry_json").notNull(),
+});
 
 export const agents = sqliteTable("agents", {
   id: text("id").primaryKey(),
@@ -167,6 +177,7 @@ export const ALL_TABLES = {
   snapshots,
   pages,
   pageSections,
+  codeFiles,
   agents,
   agentVersions,
   conversations,

@@ -246,6 +246,7 @@ describe("the agent template", () => {
     sources: [{ id: "shop", revision: "abc" }],
     pages: [{ path: "index.md", title: "Shop", summary: "Start here." }],
     canReadSources: false,
+    canSearchCode: false,
   };
 
   it("renders the same prompt for the same agent and knowledge, byte for byte", () => {
@@ -261,6 +262,14 @@ describe("the agent template", () => {
     expect(renderSystemPrompt({ ...input, personaHint: null })).not.toContain("How the team wants you to sound");
     expect(renderSystemPrompt(input)).not.toContain("read_source");
     expect(renderSystemPrompt({ ...input, canReadSources: true })).toContain("read_source");
+  });
+
+  it("sends the agent to the code when the pages don't answer, only when it can search it", () => {
+    expect(renderSystemPrompt({ ...input, canReadSources: true })).not.toContain("search_code");
+    const prompt = renderSystemPrompt({ ...input, canReadSources: true, canSearchCode: true });
+    expect(prompt).toContain("A name is never an answer");
+    expect(prompt).toContain("neither the pages nor the code answer it");
+    expect(prompt).toContain("It didn't read every file");
   });
 
   it("rewrites the project skill's page links to page paths", () => {

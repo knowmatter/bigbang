@@ -48,6 +48,7 @@ describe("toolActivity", () => {
       "Read the code in shop: src/pay.js, lines 61–85",
     );
     expect(toolActivity("read_source", { source: "shop", path: "src/pay.js" })).toBe("Read the code in shop: src/pay.js");
+    expect(toolActivity("search_code", { query: "refund" })).toBe("Searched the code for “refund”");
     expect(toolActivity("list_pages", {})).toBe("Listed the pages");
     expect(toolActivity("search_kb", undefined)).toBe("Searching the knowledge base");
   });

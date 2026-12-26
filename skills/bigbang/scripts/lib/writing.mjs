@@ -136,16 +136,20 @@ const TOPICS = {
 const GENERIC = new Set(["src", "source", "app", "apps", "api", "apis", "server", "service", "services", "client", "web", "packages", "package", "libs", "docs", "config", "data", "database", "main", "core", "common", "shared", "openapi", "swagger", "schema", "migrations", "models", "routes"]);
 const plain = (text) => text.replace(/\[[^\]\n]*\]/g, " ");
 
-/** The notes for each page of the order, as Map(page → [note]). */
-export function assignNotes({ notes, planned, order, plan }) {
-  const files = new Map(Object.entries(plan.sources).flatMap(([id, s]) => s.files.map((f) => [`${id}:${f.path}`, f])));
+/** Which component page a file {id, path} belongs to. Of two nested components, the inner one. */
+export function ownerIn(planned) {
   const components = planned.filter((p) => p.page.startsWith("components/"));
-  // Of two nested components, a file belongs to the inner one.
-  const owner = (r) => {
+  return (r) => {
     let best = null;
     for (const c of components) for (const p of c.places) if (p.id === r.id && under(r.path, p.path) && (!best || p.path.length > best.length || best.path === ".")) best = { page: c.page, length: p.path.length, path: p.path };
     return best?.page;
   };
+}
+
+/** The notes for each page of the order, as Map(page → [note]). */
+export function assignNotes({ notes, planned, order, plan }) {
+  const files = new Map(Object.entries(plan.sources).flatMap(([id, s]) => s.files.map((f) => [`${id}:${f.path}`, f])));
+  const owner = ownerIn(planned);
   const out = new Map(order.map((p) => [p, []]));
   for (const { page, places } of planned) {
     const slug = path.posix.basename(page, ".md");

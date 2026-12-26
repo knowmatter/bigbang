@@ -19,7 +19,6 @@ export const BUILT_IN_EXCLUDES: readonly string[] = [
   "**/secrets/**",
   "**/.secrets/**",
   "**/*secret*.y*ml",
-  "**/credentials*",
   "**/.npmrc",
   "**/.pypirc",
   "**/.netrc",
@@ -49,11 +48,17 @@ export const BUILT_IN_EXCLUDES: readonly string[] = [
   "**/*.{db,sqlite,sqlite3}",
 ];
 
+// credentials.json holds credentials, but credentials.ts is a program that
+// handles them. Shell and SQL stay out: such files often are the credentials.
+const CREDENTIALS = "**/credentials*";
+const PROGRAM = /\.(tsx?|jsx?|[cm][jt]s|vue|svelte|py|go|java|kts?|cs|fs|vb|rb|rs|php|scala|groovy|clj|exs?|swift|c|cc|cpp|h|hpp)$/i;
+
 /** Example env files are meant to be read: they document settings without values. */
 const ALLOWED_ENV_EXAMPLES = /(^|\/)\.env\.(example|sample|template)$/;
 
 export class Excludes {
   private readonly patterns: { glob: string; re: RegExp }[];
+  private readonly credentials = globToRegExp(CREDENTIALS);
 
   constructor(extra: readonly string[] = []) {
     this.patterns = [...BUILT_IN_EXCLUDES, ...extra].map((glob) => ({ glob, re: globToRegExp(glob) }));
@@ -62,6 +67,7 @@ export class Excludes {
   /** The glob that excludes `path` (relative, with forward slashes), or null if it may be read. */
   match(path: string): string | null {
     if (ALLOWED_ENV_EXAMPLES.test(path)) return null;
+    if (this.credentials.test(path) && !PROGRAM.test(path)) return CREDENTIALS;
     return this.patterns.find((p) => p.re.test(path))?.glob ?? null;
   }
 }

@@ -10,6 +10,7 @@ export const LIMITS = {
   bundleBytes: 50 * 1024 * 1024,
   pageBytes: 2 * 1024 * 1024,
   pages: 5000,
+  codeFiles: 200_000,
 } as const;
 
 export interface PublicationHub {
@@ -54,6 +55,34 @@ export interface SkillContext {
   good_questions: string[];
 }
 
+/** One file of the code map (.bigbang/code-map.jsonl): where things are, not what they do. */
+export interface CodeMapFile {
+  /** "<source id>:<path>". */
+  file: string;
+  kind: string;
+  component?: string;
+  /** The component page the file belongs to. */
+  page?: string;
+  /** How much of it bigbang read. Absent: only mapped. */
+  read?: "full" | "part";
+  lines?: number;
+  /** How many decisions, loops and errors it has. */
+  logic?: number;
+  about?: string;
+  /** "<name>:<line>". */
+  names?: string[];
+  routes?: string[];
+  tables?: string[];
+  env?: string[];
+  /** Other words its code and comments use, only for searching. */
+  words?: string;
+}
+
+export interface CodeMap {
+  files: CodeMapFile[];
+  [key: string]: unknown;
+}
+
 export interface PublishPublication {
   format: "bigbang.publication/v1";
   action: "publish";
@@ -65,6 +94,8 @@ export interface PublishPublication {
   state: State;
   context: SkillContext;
   pages: { path: string; content: string }[];
+  /** Absent in knowledge bases from before the code map. */
+  code_map?: CodeMap;
 }
 
 export interface WithdrawPublication {
@@ -124,8 +155,8 @@ export function pagePathProblem(p: string): string | null {
 }
 
 /**
- * Identifies the knowledge in a publication: the manifest plus every page,
- * in a canonical form. Two publications with the same hash hold the same
+ * Identifies the knowledge in a publication: the manifest, every page and the
+ * code map, in a canonical form. Two publications with the same hash hold the same
  * knowledge base, whatever order their pages arrived in.
  */
 export function contentHash(p: PublishPublication): string {
@@ -136,6 +167,10 @@ export function contentHash(p: PublishPublication): string {
     hash.update(page.path);
     hash.update("\u0000");
     hash.update(page.content);
+  }
+  if (p.code_map) {
+    hash.update("\u0000code_map\u0000");
+    hash.update(canonicalJson(p.code_map.files));
   }
   return `sha256:${hash.digest("hex")}`;
 }

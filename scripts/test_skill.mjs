@@ -15,7 +15,8 @@ const lib = (name) => import(pathToFileURL(path.join(REPO, "skills", "bigbang", 
 const T0 = await lib("t0.mjs");
 const { redactLines } = await lib("redact.mjs");
 const { glob } = await lib("util.mjs");
-const { classify, sortFiles } = await lib("files.mjs");
+const { classify, isExcluded, sortFiles } = await lib("files.mjs");
+const { areasOf, buildMap, markKeyCode, outline, readMap } = await lib("codemap.mjs");
 const { verifyProject, REQUIRED_PAGES, citationsOf } = await lib("verify.mjs");
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "bigbang-test-"));
@@ -55,7 +56,7 @@ const DOCS = {
 
 let count = 0;
 /** A hub with one project: a git repository and a docs folder that isn't in git. */
-function hub({ t0 = "", html = false } = {}) {
+function hub({ t0 = "", html = false, depth = "standard" } = {}) {
   const dir = path.join(work, `hub${++count}`);
   write(path.join(dir, ".bigbang-cache", "git", "example.com", "shop@main"), APP);
   const repo = path.join(dir, ".bigbang-cache", "git", "example.com", "shop@main");
@@ -63,7 +64,7 @@ function hub({ t0 = "", html = false } = {}) {
   git("init", "-q"); git("add", "-A", "-f"); git("commit", "-qm", "x");
   write(path.join(dir, "docs"), DOCS);
   write(path.join(dir, "projects", "shop"), {
-    "T0.yaml": ["bigbang: 1", "project: Shop", "sources:", "  project:", "    shop: https://example.com/shop.git", "  docs:", "    guide: ../../docs", `knowledgebase: { html: ${html} }`, ...[].concat(t0 || [])],
+    "T0.yaml": ["bigbang: 1", "project: Shop", "sources:", "  project:", "    shop: https://example.com/shop.git", "  docs:", "    guide: ../../docs", `knowledgebase: { html: ${html}, depth: ${depth} }`, ...[].concat(t0 || [])],
   });
   const p = { dir, repo, root: path.join(dir, "projects", "shop"), revision: git("rev-parse", "HEAD").trim() };
   p.file = (f) => path.join(p.root, f);
@@ -237,6 +238,9 @@ test("everything that must be read is read; secrets and excluded files are never
   const { packets } = await readAll(p);
   const all = packets.join("\n");
   for (const f of ["README.md", "package.json", "docker-compose.yml", ".github/workflows/certs.yml", "src/index.js"]) assert.ok(all.includes(`--- shop:${f}`), f);
+  // All code fits here, so it is all read, with a hint on what to note.
+  for (const f of ["src/config.js", "src/website/page.js"]) assert.ok(all.includes(`--- shop:${f}`), f);
+  assert.match(all, /For code: what it does and decides/);
   assert.ok(!all.includes(PASSWORD));
   assert.match(all, /POSTGRES_PASSWORD: \[REDACTED:secret\]/);
   assert.doesNotMatch(all, /server\.pem ---|shop:\.env ---|index\.test\.js ---/);
@@ -573,7 +577,7 @@ test("every conflict the AI notes is compared, also one noted later", async () =
 });
 
 test("an unknown needs the code opened, and the questions a team asks need an answer", async () => {
-  const p = hub();
+  const p = hub({ depth: "quick" });
   fs.mkdirSync(path.join(p.repo, "src/deep/er/still"), { recursive: true });
   fs.writeFileSync(path.join(p.repo, "src/deep/er/still/parcel.js"), "// how long a parcel waits\nexport const parcelDays = 9;\n");
   await runTo(p);
@@ -764,11 +768,122 @@ test("links that lead out of a source aren't followed", (t) => {
 });
 
 test("redaction hides values, not names, code or placeholders", async () => {
-  const hidden = ["password: hunter2!x", 'api_key = "abcd1234efgh"', "postgres://user:s3cret@db/x", "token: ghp_" + "a1".repeat(18), "AKIAABCDEFGHIJKLMNOP", "DB_PASSWORD=pa55word", 'accessToken: "abc123def"', "AUTH_TOKEN=abc123def"];
-  for (const l of hidden) assert.match(redactLines([l])[0], /\[REDACTED:/, l);
-  const kept = ["password: string", "const token = getToken()", "password: ${DB_PASSWORD}", "secretName: shop-tls", "token: process.env.TOKEN", "needs `STRIPE_KEY`", "https://example.com/a:b@c", "tokenExpiry: 3600", '"jsonwebtoken": "^9.0.2"', "secret-lib: 1.2.3", "password: changeme", '"integrity": "sha512-' + "aB1".repeat(20) + '"', "postgres://user:<password>@db/x"];
-  for (const l of kept) assert.equal(redactLines([l])[0], l);
+  const cases = JSON.parse(fs.readFileSync(path.join(REPO, "scripts", "redact_cases.json"), "utf8"));
+  const line = (l) => [].concat(l).join("");
+  for (const l of cases.hidden.map(line)) assert.match(redactLines([l])[0], /\[REDACTED:/, l);
+  for (const l of cases.kept.map(line)) assert.equal(redactLines([l])[0], l);
   assert.deepEqual(redactLines(["a", "-----BEGIN RSA PRIVATE KEY-----", "abc", "-----END RSA PRIVATE KEY-----", "b"]), ["a", "[REDACTED:private-key]", "[REDACTED:private-key]", "[REDACTED:private-key]", "b"]);
+});
+
+test("credentials: programs that handle them are read, files that hold them aren't", async () => {
+  const cases = JSON.parse(fs.readFileSync(path.join(REPO, "scripts", "exclude_cases.json"), "utf8"));
+  for (const f of cases.hidden) assert.equal(isExcluded(f), true, f);
+  for (const f of cases.readable) assert.equal(isExcluded(f), false, f);
+  // A folder with that name is walked into, also outside Git.
+  const dir = path.join(work, "credentials-rule");
+  write(dir, { "src/credentials/service.ts": "export class CredentialsService {}", "src/credentials/credentials.json": PASSWORD, "credentials/prod.json": PASSWORD, "credentials/readme.ts": "x" });
+  assert.deepEqual(sortFiles({ dir, kind: "local", section: "project" }, {}).files.map((f) => f.path).sort(), ["credentials/readme.ts", "src/credentials/service.ts"]);
+});
+
+test("the code map names what a file defines, in each language", () => {
+  const names = (file, ...lines) => (outline(lines.join("\n"), file).names ?? []).join(" ");
+  assert.equal(names("a.ts", "import x from 'y';", "export class Orders {", "  constructor() {}", "  async cancel(id: string): Promise<void> {", "    if (id) {", "    }", "  }", "}", "export const LIMIT = 3;", "const helper = (a) => a;"), "Orders:2 cancel:4 LIMIT:9 helper:10");
+  assert.equal(names("b.ts", "import {", "  type Imported,", "  type Other as Renamed,", "} from './x';", "export { type Again } from './y';", "export type Own<T> = T | null;", "type Plain =", "  | 'a';"), "Own:6 Plain:7");
+  assert.equal(names("a.py", "class Orders:", "    def cancel(self):", "        pass", "async def main_loop():"), "Orders:1 cancel:2 main_loop:4");
+  assert.equal(names("a.go", "type Store struct {", "func (s *Store) Get(id string) error {", "func NewStore() *Store {"), "Store:1 Get:2 NewStore:3");
+  assert.equal(names("A.java", "public class Orders extends Base {", "  private final int x = 1;", "  public List<Order> findAll(String id) {", "    return repo.load(id);"), "Orders:1 findAll:3");
+  assert.equal(names("A.kt", "data class Order(val id: String)", "suspend fun cancel(id: String) {"), "Order:1 cancel:2");
+  assert.equal(names("A.cs", "public sealed class Orders : Base", "    public async Task<Order> GetOrder(string id)"), "Orders:1 GetOrder:2");
+  assert.equal(names("a.rb", "module Shop", "  class Orders", "    def cancel!"), "Shop:1 Orders:2 cancel!:3");
+  assert.equal(names("a.php", "final class Orders", "    public function cancel(string $id): void"), "Orders:1 cancel:2");
+  assert.equal(names("a.rs", "pub struct Order {", "pub async fn cancel(id: u32) {"), "Order:1 cancel:2");
+  assert.equal(names("a.sql", "CREATE OR REPLACE FUNCTION refresh_totals() RETURNS void"), "refresh_totals:1");
+  const o = outline(["// Copyright 2026 Example", "", "/** Decides when an order may be cancelled. More text. */", "@Controller('orders')", "export class Orders {", "  @Get('/:id')", "  one() {", "    const url = process.env.ORDERS_URL;", `    const password = "${PASSWORD}";`, "    router.post('/orders/cancel', x);", "    cache.get('orders');", "    if (url) return url;"].join("\n"), "orders.ts");
+  assert.equal(o.about, "Decides when an order may be cancelled.");
+  assert.deepEqual([o.routes, o.env, o.logic], [["GET /:id:6", "POST /orders/cancel:10"], ["ORDERS_URL"], 2]);
+  assert.ok(!JSON.stringify(o).includes(PASSWORD));
+  assert.deepEqual(outline("CREATE TABLE IF NOT EXISTS orders (id int);", "a.sql").tables, ["orders"]);
+  assert.deepEqual(outline("whatever it is", "a.zig"), { lines: 1 });
+});
+
+test("key code: a small project is read completely, in a large one every component gets some", () => {
+  const make = (name, files) => { const dir = path.join(work, name); write(dir, files); return { id: name, dir, root: dir, kind: "local", section: "project", revision: "1" }; };
+  const plan = (s, t0 = {}) => {
+    const r = sortFiles(s, t0);
+    const p = { sources: { [s.id]: { section: s.section, depth: r.depth, chosen: r.chosen, files: r.files } } };
+    const map = buildMap([s], t0);
+    markKeyCode({ plan: p, map, planned: new Set([s.id]) });
+    return { key: r.files.filter((f) => f.key), must: r.files.filter((f) => f.must).map((f) => f.path), map };
+  };
+  const logic = (n) => Array.from({ length: n }, (_, i) => `  if (x === ${i}) return rules.check(${i}); // ${"a rule ".repeat(12)}`).join("\n");
+  const small = make("small", { "package.json": "{}", "src/a.js": logic(3), "src/b.js": "export const b = 1;", "test/a.test.js": "test('x')" });
+  assert.deepEqual(plan(small).must.sort(), ["package.json", "src/a.js", "src/b.js"]);
+  assert.deepEqual(plan(small, { knowledgebase: { depth: "quick" } }).key, []);
+
+  const files = { "package.json": "{}" };
+  for (const c of ["orders", "stock", "mail"]) {
+    files[`services/${c}/package.json`] = "{}";
+    for (let i = 0; i < (c === "orders" ? 40 : 8); i++) files[`services/${c}/src/part${i % 5}/file${i}.js`] = `import { ${c}1 } from "./x";\nexport function ${c}${i}(x) {\n${logic(60 + i)}\n}\n`;
+    files[`services/${c}/src/types.js`] = Array.from({ length: 300 }, (_, i) => `export const type${c}${i} = "${i}";`).join("\n");
+  }
+  files["services/mail/src/copy/file1.js"] = files["services/mail/src/part1/file1.js"];
+  const { key, map } = plan(make("large", files));
+  const of = (c) => key.filter((f) => f.path.startsWith(`services/${c}/`));
+  for (const c of ["orders", "stock", "mail"]) assert.ok(of(c).length >= 1, c);
+  assert.ok(of("orders").length >= of("mail").length);
+  assert.ok(key.reduce((n, f) => n + f.size, 0) <= 216_000);
+  assert.ok(!key.some((f) => /types\.js$/.test(f.path)));
+  const area = areasOf(map.files);
+  const perArea = new Map();
+  for (const f of key) { const a = area(map.files.find((m) => m.path === f.path)); perArea.set(a, (perArea.get(a) ?? 0) + 1); }
+  assert.ok(Math.max(...perArea.values()) <= 2);
+  assert.equal(map.files.filter((f) => f.kind === "code").length, 60);
+});
+
+test("the code map is published with the run, and the pages say what was read and what wasn't", async () => {
+  const p = hub({ depth: "quick" });
+  write(p.repo, { "src/orders/cancel.js": ["// Decides when an order may be cancelled.", "export function cancelOrder(order) {", `  const token = "${PASSWORD}";`, "  if (order.sent) throw new Error('sent');", "}"], "src/credentials.json": PASSWORD });
+  await p.bb("start", "shop"); p.record();
+  await readAll(p); await settleClaims(p);
+  await finishWriting(p);
+  write(p.root, { ".bigbang/notes/page-plan.md": "components/shop.md: [shop:src]\n" });
+  const { out } = await p.bb("next");
+  assert.match(out, /components\/shop\.md[\s\S]*The code of this component[\s\S]*shop:src\/orders \| 1 file \| only mapped \| cancelOrder/);
+  write(p.file("knowledgebase"), { "components/shop.md": page("Shop", "It starts here. [shop:src/index.js#L1-L2]"), "manifest.json": p.read("knowledgebase/manifest.json").replace('"pages":[', '"pages":[{"path":"components/shop.md","title":"Shop"},').replace(/"pages": \[/, '"pages": [{"path":"components/shop.md","title":"Shop"},') });
+  for (let i = 0; i < 20 && /^(Page|Second look)/.test((await p.bb("next")).out); i++) await secondLook(p).catch(() => {});
+  const done = await p.bb("finish");
+  assert.equal(done.code, 0, done.out);
+  assert.match(done.out, /Code: 0 of 4 code files read in full, 1 in part, 3 only on the code map/);
+
+  const { about, files } = readMap(p.file(".bigbang"));
+  const by = Object.fromEntries(files.map((f) => [f.file, f]));
+  assert.deepEqual([by["shop:src/orders/cancel.js"].names, by["shop:src/orders/cancel.js"].about, by["shop:src/orders/cancel.js"].read, by["shop:src/orders/cancel.js"].page], [["cancelOrder:2"], "Decides when an order may be cancelled.", undefined, "components/shop.md"]);
+  assert.deepEqual([by["shop:README.md"].read, by["shop:src/index.js"].read], ["full", "part"]);
+  for (const f of ["src/config.js", "src/website/page.js", "docker-compose.yml", "README.md"]) assert.ok(by[`shop:${f}`], f);
+  for (const f of [".env", "keys/server.pem", "src/credentials.json", "test/index.test.js"]) assert.ok(!by[`shop:${f}`], f);
+  // Other words of the code can be searched, but nothing in quotes and no secret gets on the map.
+  assert.match(by["shop:src/orders/cancel.js"].words, /\bsent\b/);
+  assert.match(by["shop:src/index.js"].words, /\blisten\b/);
+  assert.ok(!new RegExp(`${PASSWORD}|node:http`, "i").test(p.read(".bigbang/code-map.jsonl")));
+  assert.equal(about.sources.shop.tests, 1);
+  const shop = p.read("knowledgebase/components/shop.md");
+  assert.match(shop, /## Where the code is[\s\S]*"Only mapped" means that nobody read the code[\s\S]*\| `shop:src\/orders` \| 1 \| only mapped \| `cancelOrder` \|/);
+  assert.match(p.read("knowledgebase/sources.md"), /\*\*The code:\*\* \d+ files\. 0 read in full, 1 in part, and \d+ only mapped/);
+  assert.equal(verifyProject(p.root).status, "verified");
+
+  // /gravity makes a new map, keeps what is known about reading, and updates the blocks of the pages it wrote.
+  write(p.repo, { "src/orders/refund.js": "export function refundOrder() { return 1; }\n" });
+  const state = { ...JSON.parse(p.read(".bigbang/state.json")), status: "updating", gravity: { started: "x", pages_written: ["components/shop.md"], summary: "Refunds." } };
+  write(p.root, { ".bigbang/state.json": JSON.stringify(state) });
+  const g = await p.bb("finish");
+  assert.equal(g.code, 0, g.out);
+  const after = Object.fromEntries(readMap(p.file(".bigbang")).files.map((f) => [f.file, f]));
+  assert.equal(after["shop:src/orders/refund.js"].page, "components/shop.md");
+  assert.deepEqual([after["shop:README.md"].read, after["shop:src/index.js"].read], ["full", "part"]);
+  assert.match(p.read("knowledgebase/components/shop.md"), /\| `shop:src\/orders` \| 2 \| only mapped \|/);
+  assert.equal(p.read("knowledgebase/components/shop.md").match(/## Where the code is/g).length, 1);
+  fs.appendFileSync(p.file(".bigbang/code-map.jsonl"), "{}\n");
+  assert.match(verifyProject(p.root).problems[0], /code-map\.jsonl isn't the one/);
 });
 
 test("globs, file kinds and citations", async () => {

@@ -13,7 +13,8 @@ Never read these, in any source. They are in addition to `safety.exclude` and ea
 ```
 **/.env  **/.env.*  (but DO read **/.env.example, **/.env.sample, **/.env.template)
 **/*.pem  **/*.key  **/*.p12  **/*.pfx  **/*.jks  **/*.keystore  **/id_rsa*  **/id_ed25519*
-**/secrets/**  **/.secrets/**  **/*secret*.y*ml  **/credentials*  **/.npmrc  **/.pypirc  **/.netrc
+**/secrets/**  **/.secrets/**  **/*secret*.y*ml  **/.npmrc  **/.pypirc  **/.netrc
+**/credentials*  (but DO read programs, e.g. credentials.ts or credentials/service.py; not shell or SQL)
 **/.git/**  **/node_modules/**  **/vendor/**  **/.venv/**  **/venv/**  **/__pycache__/**
 **/dist/**  **/build/**  **/target/**  **/out/**  **/.next/**  **/coverage/**
 **/*.min.js  **/*.min.css  **/*.map  **/*.lock  **/package-lock.json  **/yarn.lock  **/pnpm-lock.yaml  **/go.sum
@@ -47,6 +48,8 @@ When `safety.redact_secrets` is true (the default), scan every piece of text bef
 - Values that are clearly placeholders: `changeme`, `<your-token>`, `xxx`, `${...}`, `{{ ... }}`, `example`.
 
 When unsure whether a value is a secret, redact it.
+
+**The code map** (`.bigbang/code-map.jsonl`) holds names, words from code and comments, and line numbers. It is made after the redaction, and leaves out everything in quotes except routes and the names of tables and settings.
 
 ## Commands
 

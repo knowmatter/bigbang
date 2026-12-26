@@ -135,6 +135,7 @@ export class AgentEngine {
     const facts = snapshotFacts(kb);
     const evidence = new EvidenceRecord(conversations.evidence(conversationId));
     const readsSources = canReadSources(version, this.deps.sources ?? null);
+    const searchesCode = readsSources && canSearchCode(version, kb);
     const sourceRefs = new Map(sourcesOf(kb.context()).map((s) => [s.id, s]));
     const tools = createTools({
       kb,
@@ -146,6 +147,7 @@ export class AgentEngine {
         },
         call: (entry) => conversations.addToolCall(runId, entry),
       },
+      searchCode: searchesCode,
       ...(readsSources
         ? { readSource: (id: string, request: { path: string; startLine?: number; endLine?: number }) => this.deps.sources!.read(sourceRefs.get(id)!, request) }
         : {}),
@@ -157,7 +159,7 @@ export class AgentEngine {
 
     const result = streamText({
       model: resolved.model,
-      system: systemPrompt(agent, version, kb, readsSources),
+      system: systemPrompt(agent, version, kb, readsSources, searchesCode),
       messages: await convertToModelMessages([...history, userMessage]),
       tools,
       stopWhen: isStepCount(limits.maxSteps),
@@ -271,7 +273,12 @@ function canReadSources(version: AgentVersion, sources: SourceReader | null): bo
   return sources !== null && version.permissions.readSources && version.templateVersion >= 3;
 }
 
-function systemPrompt(agent: Agent, version: AgentVersion, kb: ProjectKnowledge, readsSources: boolean): string {
+/** Whether it also searches the code: from template v4 on, when bigbang published a map of it. */
+function canSearchCode(version: AgentVersion, kb: ProjectKnowledge): boolean {
+  return version.templateVersion >= 4 && kb.hasCodeMap();
+}
+
+function systemPrompt(agent: Agent, version: AgentVersion, kb: ProjectKnowledge, readsSources: boolean, searchesCode: boolean): string {
   const ctx = kb.context();
   return renderSystemPrompt({
     name: ctx.name,
@@ -281,6 +288,7 @@ function systemPrompt(agent: Agent, version: AgentVersion, kb: ProjectKnowledge,
     sources: ctx.freshness.sources.map((s) => ({ id: s.id, revision: s.revision })),
     pages: kb.listPages().map((p) => ({ path: p.path, title: p.title, summary: p.summary })),
     canReadSources: readsSources,
+    canSearchCode: searchesCode,
   });
 }
 

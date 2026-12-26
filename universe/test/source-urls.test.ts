@@ -1,8 +1,11 @@
-// Exclude rules and links to source files.
+// Exclude rules, redaction and links to source files.
+import excludeCases from "../../scripts/exclude_cases.json" with { type: "json" };
+import redactCases from "../../scripts/redact_cases.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
 import { checkCitations } from "../src/agents/engine.js";
 import { EvidenceRecord } from "../src/agents/evidence.js";
 import { Excludes, globToRegExp } from "../src/knowledge/excludes.js";
+import { redactLines } from "../src/knowledge/redact.js";
 import { repoWebUrl, sourceFileUrl } from "../src/knowledge/source-urls.js";
 
 const REV = "d2e4dbdd50def1eb3afd8a73e0900628fd95fa53";
@@ -34,6 +37,9 @@ describe("Excludes", () => {
     (p) => expect(ex.match(p)).toBeNull(),
   );
 
+  it.each(excludeCases.hidden)("hides %s, as bigbang does", (p) => expect(ex.match(p)).not.toBeNull());
+  it.each(excludeCases.readable)("allows %s, as bigbang does", (p) => expect(ex.match(p)).toBeNull());
+
   it("adds a T0's globs, which work like .gitignore lines", () => {
     const more = new Excludes(["*.log", "fixtures/", "src/generated/**"]);
     expect(more.match("logs/app.log")).toBe("*.log");
@@ -46,6 +52,18 @@ describe("Excludes", () => {
     expect(globToRegExp("**/*.{png,jpg}").test("a/b/c.jpg")).toBe(true);
     expect(globToRegExp("src/*.ts").test("src/a/b.ts")).toBe(false);
     expect(globToRegExp("a?c").test("abc")).toBe(true);
+  });
+});
+
+describe("redactLines", () => {
+  const line = (l: string | string[]) => [l].flat().join("");
+  it.each(redactCases.hidden.map(line))("hides the secret in %s", (l) => expect(redactLines([l])[0]).toMatch(/\[REDACTED:/));
+  it.each(redactCases.kept.map(line))("keeps %s", (l) => expect(redactLines([l])).toEqual([l]));
+
+  it("hides every line of a private key", () => {
+    const key = (what: string) => `-----${what} RSA PRIVATE KEY-----`;
+    const hidden = "[REDACTED:private-key]";
+    expect(redactLines(["a", key("BEGIN"), "abc", key("END"), "b"])).toEqual(["a", hidden, hidden, hidden, "b"]);
   });
 });
 

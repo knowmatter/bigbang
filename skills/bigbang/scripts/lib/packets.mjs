@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { UserError, endCode, escapeRe, glob, isFile, readJson, sizeOf, writeJson } from "./util.mjs";
 import { BUDGET, readSourceFile, sortFiles, splitLines } from "./files.mjs";
+import { loadMap, markKeyCode } from "./codemap.mjs";
 import { summarizeSpec } from "./openapi.mjs";
 import { redactLines } from "./redact.mjs";
 
@@ -28,6 +29,7 @@ const progressFile = (dirs, id) => path.join(runDir(dirs), "sources", `${id}.jso
 export function updatePlan(sources, t0, dirs) {
   const plan = readJson(planFile(dirs), { sources: {} });
   let changed = false;
+  const planned = new Set();
   for (const s of sources) {
     if (plan.sources[s.id]?.revision === s.revision) continue;
     const sorted = sortFiles(s, t0);
@@ -37,12 +39,14 @@ export function updatePlan(sources, t0, dirs) {
       if (spec) { f.summary = true; f.fullSize = f.size; f.size = spec.lines.join("\n").length; }
       else if (f.size > 200_000) { f.must = false; f.why = `large (${Math.round(f.size / 1000)} KB)`; }
     }
-    plan.sources[s.id] = { revision: s.revision, section: s.section, depth: sorted.depth, excluded: sorted.excluded, files: sorted.files };
+    plan.sources[s.id] = { revision: s.revision, section: s.section, depth: sorted.depth, excluded: sorted.excluded, chosen: sorted.chosen || undefined, files: sorted.files };
+    planned.add(s.id);
     fs.rmSync(progressFile(dirs, s.id), { force: true });
     changed = true;
   }
   for (const id of Object.keys(plan.sources)) if (!sources.some((s) => s.id === id)) { delete plan.sources[id]; changed = true; }
   if (!changed) return plan;
+  if (planned.size) markKeyCode({ plan, planned, map: loadMap({ sources, t0, dirs }) });
 
   // One budget for the whole run: the most important files of all sources first.
   const order = { project: 0, docs: 0, shared: 1 };

@@ -86,7 +86,7 @@ Before publishing, it checks each knowledge base, as `verify` below does. It ref
 
 ## `npx bigbang-kb verify`
 
-Checks finished knowledge bases without AI, e.g. in CI. Every bigbang and gravity run ends with a receipt, `.bigbang/run.json`: what was read, what was skipped and why, and a fingerprint of every page. `verify` compares it with the files. It exits with an error when something doesn't match.
+Checks finished knowledge bases without AI, e.g. in CI. Every bigbang and gravity run ends with a receipt, `.bigbang/run.json`: what was read, what was skipped and why, and a fingerprint of every page and of the code map. `verify` compares it with the files. It exits with an error when something doesn't match.
 
 | Command | What it does |
 |---|---|

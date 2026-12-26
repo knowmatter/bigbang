@@ -186,4 +186,27 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE conversations ADD COLUMN owner TEXT;
   CREATE INDEX conversations_owner ON conversations (agent_id, owner, updated_at);
   `,
+  // 4: the code map: where things are in the projects' code.
+  `
+  CREATE TABLE code_files (
+    id INTEGER PRIMARY KEY,
+    snapshot_id TEXT NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    logic INTEGER NOT NULL,
+    entry_json TEXT NOT NULL,
+    UNIQUE (snapshot_id, source_id, path)
+  );
+
+  -- Search over the map; rowid is code_files.id. Names are stored whole and in
+  -- words: "StatusNotification Status Notification".
+  CREATE VIRTUAL TABLE code_files_fts USING fts5(
+    path,
+    names,
+    other,
+    about,
+    words,
+    tokenize = 'porter unicode61'
+  );
+  `,
 ];

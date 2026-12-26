@@ -26,9 +26,11 @@ export interface ToolContext {
    * not read source code: read_source is then not offered at all.
    */
   readSource?: (sourceId: string, request: { path: string; startLine?: number; endLine?: number }) => Promise<SourceReadResult>;
+  /** Offer search_code. Only with readSource: a place that can't be opened answers nothing. */
+  searchCode?: boolean;
 }
 
-export function createTools({ kb, sourceRevisions, recorder, readSource }: ToolContext) {
+export function createTools({ kb, sourceRevisions, recorder, readSource, searchCode = false }: ToolContext) {
   /** Runs a tool body, logs the call, and turns an exception into a result the model can read. */
   function run<I, O>(name: string, input: I, body: () => { output: O; refs: string[] }): O | { error: string } {
     const started = performance.now();
@@ -137,9 +139,44 @@ export function createTools({ kb, sourceRevisions, recorder, readSource }: ToolC
   };
   if (!readSource) return knowledgeTools;
 
+  const codeTools = {
+    search_code: tool({
+      description:
+        "Search the map of the project's code by words: file paths, the names of classes and functions, routes, tables and settings. " +
+        "Use it when the pages don't answer the question. It returns places to look, not answers: open the lines with read_source before you say anything about them.",
+      inputSchema: z.object({
+        query: z.string().min(1).max(200).describe("Words the code would use, e.g. 'refund cancel order'. Try other words when nothing fits."),
+        limit: z.number().int().min(1).max(20).optional().describe("How many files to return, 1-20 (default 10)."),
+      }),
+      // No evidence is recorded: nobody has read these files yet.
+      execute: async (input) =>
+        run("search_code", input, () => {
+          const places = kb.searchCode(input.query, input.limit ?? 10);
+          return {
+            output: {
+              files: places.map((p) => ({
+                source: p.sourceId,
+                path: p.path,
+                ...(p.lines ? { lines: p.lines } : {}),
+                ...(p.about ? { about: p.about } : {}),
+                ...(p.names.length ? { names: p.names } : {}),
+                ...(p.routes.length ? { routes: p.routes } : {}),
+                ...(p.page ? { page: p.page } : {}),
+              })),
+              note: places.length
+                ? "Places to look, as name:line. Names don't tell what the code does: open the lines with read_source, then answer from them."
+                : "Nothing on the map matches. Try other words the code might use, or the names a page mentions.",
+            },
+            refs: places.map((p) => `map:${p.sourceId}:${p.path}`),
+          };
+        }),
+    }),
+  };
+
   const sourceIds = [...sourceRevisions.keys()];
   return {
     ...knowledgeTools,
+    ...(searchCode ? codeTools : {}),
     read_source: tool({
       description:
         "Read lines of a source file at the exact revision the knowledge base was built from, to confirm a detail " +

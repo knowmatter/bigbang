@@ -23,7 +23,7 @@ Paths are relative to the folder containing this SKILL.md.
 
 ### The knowledge base
 
-A cited description of the whole project, built from its sources by bigbang and kept current by /gravity.
+Cited pages that bigbang wrote from the project's documents, configuration and most important code, kept current by /gravity. bigbang didn't read every file: the code map below lists the rest.
 
 | What | Path |
 |---|---|
@@ -37,6 +37,16 @@ A cited description of the whole project, built from its sources by bigbang and 
 The manifest's summaries are the quickest way to find the right page without reading everything. Pages cite their sources as `[<source-id>:<path>#L12]`.
 
 Text between `<!-- human -->` and `<!-- /human -->` on a page was written by the team. It is authoritative context.
+
+### The code map
+
+`{{root_path}}/.bigbang/code-map.jsonl` lists where things are in all of the project's code: one line per file, with its path, its classes and functions with their line numbers, and its routes, tables and settings. Most code isn't described on any page. When the pages don't answer a question, or only in part:
+
+1. Search the map for words the code would use, e.g. `grep -i refund`. Don't read the whole file: it is long. If it doesn't exist, search the source itself.
+2. Open the file it names in the source, at those lines.
+3. Answer from the lines you read, and cite them.
+
+The map says where to look, never what the code does.
 
 ### The sources behind it
 
@@ -65,7 +75,8 @@ Each page's `updated` frontmatter says when it was written.
 ## Rules
 
 - **Cite what you use:** KB pages, source files, and the live system and environment for anything you looked up.
-- **Never invent.** No made-up endpoints, tables, hosts, config keys, log indexes or behaviour. If neither the KB, the sources nor a lookup answers it, say so plainly; check `open-questions.md`, since the gap may be known.
+- **A name is not an answer.** Don't say what a file or function does because of what it is called, or because it is on the map. Open it. If you can't, say where it is and that you couldn't read it.
+- **Never invent.** No made-up endpoints, tables, hosts, config keys, log indexes or behaviour. If neither the KB, the code nor a lookup answers it, say so plainly; check `open-questions.md`, since the gap may be known.
 - **Say how sure you are.** Facts the KB marks `(inferred)` are inferences; say so when it matters.
 - **Code beats the KB, and the KB beats memory.** If the code or a live system disagrees with the KB, trust what you just saw, say so, and suggest running `/gravity` on `{{root_path}}/T0.yaml`.
 - **Mention staleness when it matters.** If you check freshness and the KB is behind for what the question touches, say so in one line, e.g. "Heads up: the KB is 3 commits behind in orders-service (last updated 2026-12-13)." Never claim the KB is current unless you checked.

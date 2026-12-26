@@ -1,0 +1,43 @@
+{
+  "about": "Lines with and without a secret, tested on both sides: skills/bigbang/scripts/lib/redact.mjs and universe/src/knowledge/redact.ts. A list is joined, so that no line here looks like a real token.",
+  "hidden": [
+    "password: hunter2!x",
+    "api_key = \"abcd1234efgh\"",
+    "postgres://user:s3cret@db/x",
+    [
+      "token: ghp",
+      "_",
+      "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+    ],
+    [
+      "AKIA",
+      "ABCDEFGHIJKLMNOP"
+    ],
+    "DB_PASSWORD=pa55word",
+    "accessToken: \"abc123def\"",
+    "AUTH_TOKEN=abc123def",
+    "  const password = \"Sup3rS3cret\";",
+    "private credentialValue := \"abc123def\"",
+    [
+      "key: eyJhbGciOiJI",
+      ".eyJzdWIiOiIx",
+      ".abc_def"
+    ]
+  ],
+  "kept": [
+    "password: string",
+    "const token = getToken()",
+    "password: ${DB_PASSWORD}",
+    "secretName: shop-tls",
+    "token: process.env.TOKEN",
+    "needs `STRIPE_KEY`",
+    "https://example.com/a:b@c",
+    "tokenExpiry: 3600",
+    "\"jsonwebtoken\": \"^9.0.2\"",
+    "secret-lib: 1.2.3",
+    "password: changeme",
+    "\"integrity\": \"sha512-aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1aB1\"",
+    "postgres://user:<password>@db/x",
+    "export class CredentialsService {"
+  ]
+}

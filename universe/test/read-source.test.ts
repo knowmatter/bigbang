@@ -31,7 +31,7 @@ beforeAll(() => {
   repoUrl = pathToFileURL(work).href;
 });
 
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+afterAll(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 afterEach(() => universe?.close());
 
 function setup(script: ScriptStep[]) {

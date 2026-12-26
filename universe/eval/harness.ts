@@ -94,7 +94,7 @@ export async function evaluate(options: EvaluateOptions): Promise<ModelRun[]> {
     const repos = fixtureRepos(scratch);
     for (const model of options.models) runs.push(await evaluateModel(model, options, repos, path.join(scratch, `sources-${runs.length}`)));
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
   return runs;
 }

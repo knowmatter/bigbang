@@ -9,14 +9,14 @@ bigbang turns one project's scattered engineering artifacts into:
 
 - `knowledgebase/`: a standardized, cited knowledge base;
 - `skills/<slug>/`: a skill that answers questions about the project, e.g. `/sample`;
-- `.bigbang/`: state that `/gravity` uses to keep the knowledge base up to date.
+- `.bigbang/`: state that `/gravity` uses to keep the knowledge base up to date, and a map of all the code.
 
 All three are written **next to the T0.yaml**. The project skill is also installed into the AI tool you are running in, when possible.
 
 **A script leads the run; you read, judge and write.** The script comes with this skill and needs only Node.js 18 or later, no install. It checks the T0, hands you the files to read, records what was read and searched, and checks the result. `<bb>` below means `node <skill>/scripts/bb.mjs`, run from the hub or the project folder.
 
 - **Do what it prints, and don't work around it.** Every command ends with what to do next. When it refuses, fix what it names.
-- **Only `<bb> finish` completes a run.** Never set `"status": "complete"` in `state.json`, and never write `T0.last.yaml` or `run.json` yourself. The publish step checks them again.
+- **Only `<bb> finish` completes a run.** Never set `"status": "complete"` in `state.json`, and never write `T0.last.yaml`, `run.json` or `code-map.jsonl` yourself. The publish step checks them again.
 - **Never report what the script didn't confirm.** Say "unchanged", "read" or "checked" only when its output says so.
 - **No Node.js, or no shell?** Check with `node --version`. Then follow "Without the script" at the end of this file.
 
@@ -127,7 +127,7 @@ Run `<bb> next`, do what it asks, and run it again, until it asks for the page p
 
 **Read everything it prints.** Don't cut its output with `head` or `tail`: you would take notes on something you never saw. The last line is the command for the next step, often with a `--code`. Run it as it is printed. If you don't have that line, your tool cut the output: get it again in smaller pieces with `--again --max-chars 8000`.
 
-**Reading.** The script chooses the files that must be read (`references/sources.md`, "Depth") and prints them in packets, with line numbers and secrets removed.
+**Reading.** The script chooses the files that must be read (`references/sources.md`, "Depth") and prints them in packets, with line numbers and secrets removed. That includes the most important code. The rest of the code goes on a map, so that it can be found and opened later.
 
 - **Write the notes for each packet** to the file it names, before you ask for the next one. For every file: the facts the pages will need, each with its line, or "nothing relevant". `references/sources.md`, "Survey checklist", says what to look for in each kind of file.
 - **Mark claims with `CHECK:`** when a document says something code or config can confirm: a supported version or feature, a default, a port, encryption, a limit, who may do what, how something works. **Quote the document's own words,** in quotation marks. Your own version would only be compared with itself. What you read in code or config itself is a fact, not a claim.
@@ -172,7 +172,7 @@ Inferences become part of the KB, not guesses hidden in prose: each component's 
 
 Write the first entry of `changelog.md`, and `manifest.json` last. Then:
 
-1. **Run `<bb> check`.** It checks the citations, links, pages, manifest and open questions, and that every page got its notes. It also fills in the page hashes and adds what was read to `sources.md`. Fix what it reports. When only the second look is left, it sends you back to `next`; run `check` again after that, until it passes.
+1. **Run `<bb> check`.** It checks the citations, links, pages, manifest and open questions, and that every page got its notes. It also fills in the page hashes, adds what was read to `sources.md`, and adds "Where the code is" to each component page. Fix what it reports. When only the second look is left, it sends you back to `next`; run `check` again after that, until it passes.
 2. **Check by reading,** for a sample of about 15 citations spread over the pages, that the cited lines say what the page claims (`<bb> open`). The script can't judge that.
 
 ### Step 6: Write the project skill
@@ -190,11 +190,12 @@ Only if `knowledgebase.html` is true: follow `references/html.md` and write `<ro
 ### Step 9: Finish
 
 1. Write `<root>/.bigbang/provenance.json` (format in `references/knowledgebase.md`).
-2. **Run `<bb> finish`.** It repeats all checks. When they pass, it completes `state.json`, writes `T0.last.yaml` for `/gravity` to compare against, and writes the receipt `run.json`. When they don't, it says what to fix; the run isn't complete until it passes.
+2. **Run `<bb> finish`.** It repeats all checks. When they pass, it completes `state.json`, writes `T0.last.yaml` for `/gravity` to compare against, and writes the map of the code, `code-map.jsonl`, and the receipt `run.json`. When they don't, it says what to fix; the run isn't complete until it passes.
 3. **Publish to universe.** From the hub root, run `npx bigbang-kb announce <slug>`. It sends the knowledge base to a universe if one is configured (`BIGBANG_UNIVERSE_URL`) or running on this machine, and does nothing otherwise. The universe then creates or updates the project's agent. If Node isn't available, skip this and say that `npx bigbang-kb announce <slug>` publishes later. A failure here never fails the run: report it in one line. The one to act on is "didn't pass the check": run `<bb> check`, fix it, and run `<bb> finish` again.
 4. Report to the user, briefly, with the numbers `finish` printed:
    - the pages written, as a count plus the path to `index.md`;
    - how many files were read, and what was skipped or over the limit and why;
+   - how much of the code was read, and that the rest is on the map: the assistant finds it there and opens it when someone asks;
    - the sources skipped and why;
    - the number of contradictions and unknowns, and the one or two that matter most, in the words of the page;
    - what bigbang itself is missing, such as environments or live systems in the T0. This belongs here, not on `open-questions.md`;
@@ -222,7 +223,7 @@ Only if `knowledgebase.html` is true: follow `references/html.md` and write `<ro
 Only when Node.js 18 or later isn't available, or your tool can't run commands. The knowledge base is the same; what is lost is the proof of what was read.
 
 - **Step 1:** check the T0 against `<skill>/t0.schema.json` and the rules in step 1 yourself. Create `.bigbang/` with `state.json` (`"status": "in-progress"`, `"completed_steps": []`, format in `references/knowledgebase.md`) and `.gitignore` (`cache/` and `notes/`), and `.gitattributes` (`* text=auto eol=lf`) next to the T0. After each step, append its number to `completed_steps`; a resumed run starts at the first one missing.
-- **Step 4:** list each source's files, apply the excludes (`references/safety.md`), and read every file that `references/sources.md`, "Depth", names for the configured depth, **in full**. Write the notes per source to `.bigbang/notes/<id>.md`. Then take the claims you marked `CHECK:` and `CONFLICT:` and look each one up.
+- **Step 4:** list each source's files, apply the excludes (`references/safety.md`), and read every file that `references/sources.md`, "Depth", names for the configured depth, **in full**. Write the notes per source to `.bigbang/notes/<id>.md`. For the key code, take the files that bring the most parts together, at least one per component. Then take the claims you marked `CHECK:` and `CONFLICT:` and look each one up.
 - **Step 5:** before you write a page, reread the notes that belong to it; don't write from memory. At the end, go through all notes once more and add what is on no page. Search all sources before calling anything unknown. Check every citation by hand: the path exists, the lines are within the file. Compute the page hashes for `manifest.json`.
-- **Step 9:** copy the T0 to `.bigbang/T0.last.yaml` (with `extends`, the resolved T0 as YAML), set `state.json` to `"status": "complete"` with the finish time and a `history` entry. Don't write `run.json`.
+- **Step 9:** copy the T0 to `.bigbang/T0.last.yaml` (with `extends`, the resolved T0 as YAML), set `state.json` to `"status": "complete"` with the finish time and a `history` entry. Don't write `run.json` or `code-map.jsonl`.
 - **Say so:** add the line "What was read wasn't checked by bigbang's script." to `sources.md`, and tell the user the same.

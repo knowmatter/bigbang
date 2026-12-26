@@ -263,10 +263,12 @@ The script sorts every file by its path and hands out the ones to read, in full:
 | Depth | Must be read |
 |---|---|
 | `quick` | READMEs, build files, pipelines, Dockerfiles and deployment files, API specs, the newest changelog entries. |
-| `standard` | Everything in `quick`, plus: all documentation and ADRs, config files, observability files, other YAML and JSON settings, and the main start files. |
+| `standard` | Everything in `quick`, plus: all documentation and ADRs, config files, observability files, other YAML and JSON settings, the main start files, and the **key code**. |
 | `deep` | Everything in `standard`, plus: all source code outside tests, including routes, models and migrations. Produces per-module pages (see `knowledgebase.md`). |
 
-- **Everything else is searched, not skipped.** At `standard` depth, routes, models and migrations aren't handed out. Find them with `<bb> search` and read them with `<bb> open` when you write the API, data and component pages: those pages need the code, not only the docs.
+- **Key code** is what explains the system best: files that bring many parts together and decide a lot. The script picks about 60,000 tokens of it for the whole project, at least one file per component while there is room, and at most two per folder. When all code of a project fits, all of it is read.
+- **Everything else is mapped and searched, not skipped.** At `standard` depth, most routes, models and migrations aren't handed out. Find them with `<bb> search` and read them with `<bb> open` when you write the API, data and component pages: those pages need the code, not only the docs.
+- **The code map** lists every readable file with the names it defines. The script writes it, without AI, and says on the pages which code was read and which is only on the map. Nobody read what is only on the map: never describe it from its names.
 - **Pages fetched from a wiki, a URL, a package registry or a command** are all handed out: you already chose them.
 - **Shortened by the script:** a large OpenAPI spec becomes a list of its operations with their line numbers; a changelog shows its newest entries. Of many similar data files in one folder, three are shown.
 - **Never handed out:** excluded files (`safety.md`), tests, generated code, translations of a document, exact copies, licenses, and files over 200 KB.

@@ -101,7 +101,40 @@
           "content": { "type": "string" }
         }
       }
+    },
+    "code_map": {
+      "description": "Optional. .bigbang/code-map.jsonl: every readable file of the sources with the names it defines, made by a script. It says where to look, never what the code does.",
+      "type": "object",
+      "required": ["files"],
+      "properties": {
+        "files": {
+          "type": "array",
+          "maxItems": 200000,
+          "items": {
+            "type": "object",
+            "required": ["file", "kind"],
+            "properties": {
+              "file": { "description": "<source id>:<path>", "type": "string", "pattern": "^[^:\\s]+:.+$", "maxLength": 2048 },
+              "kind": { "type": "string", "maxLength": 64 },
+              "component": { "type": "string", "maxLength": 1024 },
+              "page": { "type": "string", "maxLength": 512 },
+              "read": { "enum": ["full", "part"] },
+              "lines": { "type": "integer", "minimum": 0 },
+              "logic": { "type": "integer", "minimum": 0 },
+              "about": { "type": "string", "maxLength": 400 },
+              "names": { "$ref": "#/$defs/words" },
+              "routes": { "$ref": "#/$defs/words" },
+              "tables": { "$ref": "#/$defs/words" },
+              "env": { "$ref": "#/$defs/words" },
+              "words": { "type": "string", "maxLength": 4000 }
+            }
+          }
+        }
+      }
     }
+  },
+  "$defs": {
+    "words": { "type": "array", "maxItems": 200, "items": { "type": "string", "maxLength": 1200 } }
   },
   "allOf": [
     {

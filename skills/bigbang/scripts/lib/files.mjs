@@ -6,16 +6,29 @@ import { UserError, glob, isDir, isFile, readJson, sha256, toPosix } from "./uti
 import { kindOf, listSources } from "./t0.mjs";
 
 // Never read, in any source. The same list is explained in references/safety.md.
-const EXCLUDED = [
+const SECRETS = [
   "**/.env", "**/.env.*",
   "**/*.pem", "**/*.key", "**/*.p12", "**/*.pfx", "**/*.jks", "**/*.keystore", "**/id_rsa*", "**/id_ed25519*",
-  "**/secrets/**", "**/.secrets/**", "**/*secret*.y*ml", "**/credentials*", "**/.npmrc", "**/.pypirc", "**/.netrc",
+  "**/secrets/**", "**/.secrets/**", "**/*secret*.y*ml", "**/.npmrc", "**/.pypirc", "**/.netrc",
+].map((p) => glob(p));
+const EXCLUDED = [
   "**/.git/**", "**/node_modules/**", "**/vendor/**", "**/.venv/**", "**/venv/**", "**/__pycache__/**",
   "**/dist/**", "**/build/**", "**/target/**", "**/out/**", "**/.next/**", "**/coverage/**",
   "**/*.min.js", "**/*.min.css", "**/*.map", "**/*.lock", "**/package-lock.json", "**/yarn.lock", "**/pnpm-lock.yaml", "**/go.sum",
   "**/*.{png,jpg,jpeg,gif,webp,svg,ico,bmp,pdf,docx,xlsx,pptx,zip,gz,tgz,tar,7z,rar,jar,war,class,so,dll,exe,bin,wasm,woff,woff2,ttf,eot,otf,mp3,mp4,mov,webm,db,sqlite,crt,cer,der}",
 ].map((p) => glob(p));
 const EXCLUDE_EXCEPT = /(^|\/)\.env\.(example|sample|template)$/i;
+// credentials.json holds credentials, but credentials.ts is a program that handles them.
+// Shell and SQL stay out: such files often are the credentials.
+const CREDENTIALS = glob("**/credentials*");
+const PROGRAM = /\.(tsx?|jsx?|[cm][jt]s|vue|svelte|py|go|java|kts?|cs|fs|vb|rb|rs|php|scala|groovy|clj|exs?|swift|c|cc|cpp|h|hpp)$/i;
+
+/** Never read, because it can hold a secret. */
+export const holdsSecrets = (file) => !EXCLUDE_EXCEPT.test(file) && (SECRETS.some((x) => x(file)) || (CREDENTIALS(file) && !PROGRAM.test(file)));
+/** Never read at all. */
+export const isExcluded = (file) => holdsSecrets(file) || (!EXCLUDE_EXCEPT.test(file) && EXCLUDED.some((x) => x(file)));
+/** A folder that isn't worth walking into. One named credentials can hold programs. */
+const closedFolder = (dir) => [...SECRETS, ...EXCLUDED].some((x) => x(`${dir}/x`));
 
 const git = (dir, ...args) =>
   execFileSync("git", ["-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-C", dir, ...args], {
@@ -95,8 +108,8 @@ export function listFiles(source, t0) {
   const { dir } = source;
   if (isFile(dir)) {
     const one = path.basename(dir);
-    const files = EXCLUDED.some((x) => x(one)) && !EXCLUDE_EXCEPT.test(one) ? [] : [one];
-    return { root: path.dirname(dir), files, all: [one], excluded: 1 - files.length };
+    const files = isExcluded(one) ? [] : [one];
+    return { root: path.dirname(dir), files, all: [one], excluded: 1 - files.length, secret: holdsSecrets(one) ? 1 : 0 };
   }
   let all;
   if (source.kind === "git" || source.kind === "local-git" || source.kind === "inner") {
@@ -109,7 +122,7 @@ export function listFiles(source, t0) {
     const walk = (d, rel) => {
       for (const e of fs.readdirSync(d, { withFileTypes: true })) {
         const r = rel ? `${rel}/${e.name}` : e.name;
-        if (e.isDirectory()) { if (!EXCLUDED.some((x) => x(r + "/x"))) walk(path.join(d, e.name), r); }
+        if (e.isDirectory()) { if (!closedFolder(r)) walk(path.join(d, e.name), r); }
         else if (e.isFile()) all.push(r);
       }
     };
@@ -119,7 +132,7 @@ export function listFiles(source, t0) {
   const exclude = [...(source.exclude ?? []), ...(t0.safety?.exclude ?? [])].map((p) => glob(p, { anyDepth: true }));
   const real = fs.realpathSync(dir);
   const files = [...new Set(all)].filter((f) => {
-    if (EXCLUDED.some((x) => x(f)) && !EXCLUDE_EXCEPT.test(f)) return false;
+    if (isExcluded(f)) return false;
     if (include.length && !include.some((x) => x(f))) return false;
     if (exclude.some((x) => x(f))) return false;
     try {
@@ -128,13 +141,13 @@ export function listFiles(source, t0) {
       if (st.isSymbolicLink()) {
         // A link may lead out of the source; what it points to inside is listed anyway.
         const target = fs.realpathSync(full);
-        return target.startsWith(real + path.sep) && fs.statSync(target).isFile() && !EXCLUDED.some((x) => x(toPosix(path.relative(real, target))));
+        return target.startsWith(real + path.sep) && fs.statSync(target).isFile() && !isExcluded(toPosix(path.relative(real, target)));
       }
       return st.isFile();
     } catch { return false; }
   });
   files.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  return { root: dir, files, all, excluded: all.length - files.length };
+  return { root: dir, files, all, excluded: all.length - files.length, secret: all.filter(holdsSecrets).length };
 }
 
 /** A file of a source, only if the source's own list has it. Guards every path the AI passes in. */
@@ -216,7 +229,7 @@ const README = /(^|\/)(README|index|overview)[^/]*\.(md|mdx|rst|adoc)$/i;
 const TRANSLATION = /(^|\/)README[._-]([a-z]{2}|[a-z]{2}[-_][A-Za-z]{2,4})\.\w+$|(^|\/)docs?\/(ar|bn|cs|de|es|fa|fr|he|hi|hu|id|it|ja|jp|ko|kr|nl|pl|pt|ru|th|tr|uk|vi|zh)([-_][A-Za-z]{2,4})?\//i;
 
 const MAX_DATA = 30_000;       // a larger YAML or JSON file is data, not settings
-const MAX_FILE = 200_000;      // larger files are searched, not read
+export const MAX_FILE = 200_000;      // larger files are searched, not read
 const CHANGELOG_LINES = 120;   // only the newest entries
 const SIMILAR = 12;            // more data files than this in one folder: read a few as examples
 const SAMPLES = 3;
@@ -230,6 +243,9 @@ const onlyExports = (text) => {
   return lines.length > 0 && lines.every((l) => /^(export\s+(type\s+)?(\*|\{)|import\b|from\b)/.test(l));
 };
 
+/** The folders that build something. "" is the top of the source. */
+export const componentsOf = (files) => [...new Set(files.filter((f) => BUILD.test(f) || /(^|\/)Dockerfile[^/]*$/.test(f)).map((f) => (f.includes("/") ? path.posix.dirname(f) : "")))];
+
 /**
  * Sort a source's files. Returns [{path, kind, size, must, lines?, why?}]:
  * must = read in full (or its first `lines`); why = the reason it isn't.
@@ -237,7 +253,7 @@ const onlyExports = (text) => {
 export function sortFiles(source, t0) {
   const depth = source.depth ?? (source.section === "shared" ? "quick" : t0.knowledgebase?.depth ?? "standard");
   const { root, files, excluded } = listFiles(source, t0);
-  const components = [...new Set(files.filter((f) => BUILD.test(f) || /(^|\/)Dockerfile[^/]*$/.test(f)).map((f) => (f.includes("/") ? path.posix.dirname(f) : "")))];
+  const components = componentsOf(files);
   // Pages fetched from a wiki or a URL were chosen for this project: read them all.
   const chosen = ["mcp", "url", "package", "command"].includes(source.kind);
   const seen = new Map();
@@ -269,5 +285,5 @@ export function sortFiles(source, t0) {
     if (kind === "changelog") { entry.lines = CHANGELOG_LINES; entry.size = splitLines(text).slice(0, CHANGELOG_LINES).join("\n").length; }
     return entry;
   });
-  return { depth, root, excluded, files: out };
+  return { depth, root, excluded, chosen, files: out };
 }

@@ -1,0 +1,34 @@
+{
+  "about": "Files bigbang never reads, tested on both sides: skills/bigbang/scripts/lib/files.mjs and universe/src/knowledge/excludes.ts.",
+  "hidden": [
+    ".env",
+    "apps/web/.env.local",
+    "keys/server.pem",
+    "home/id_rsa",
+    "deploy/secrets/db.ts",
+    "config/my-secrets.yaml",
+    "credentials",
+    "credentials.json",
+    "aws/credentials",
+    "config/Credentials.json",
+    "config/credentials.yml",
+    "config/credentials.yml.enc",
+    "src/credentials.properties",
+    "credentials.sh",
+    "db/credentials.sql",
+    "credentials/prod.json",
+    "credentials-backup.txt",
+    ".npmrc"
+  ],
+  "readable": [
+    ".env.example",
+    "src/credentials.ts",
+    "src/credentials/credentials-service.ts",
+    "src/main/java/app/CredentialsController.java",
+    "lib/credentials.py",
+    "internal/credentials/store.go",
+    "src/credential.ts",
+    "docs/credential-rotation.md",
+    "src/index.ts"
+  ]
+}

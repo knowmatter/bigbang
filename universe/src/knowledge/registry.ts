@@ -7,8 +7,9 @@ import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { Db } from "../db/client.js";
 import type { EventBus } from "../events.js";
+import { codeWords } from "./code-words.js";
 import { splitFrontmatter, splitSections } from "./markdown.js";
-import { contentHash, type PublishPublication, type WithdrawPublication } from "./publication.js";
+import { contentHash, type CodeMapFile, type PublishPublication, type WithdrawPublication } from "./publication.js";
 
 export type PublishStatus = "created" | "updated" | "restored" | "unchanged" | "ignored_older";
 
@@ -187,7 +188,24 @@ export class KnowledgeRegistry {
         insertFts.run(id, page.path, section.slug, title, summary, section.heading, section.text);
       }
     }
+    this.insertCodeMap(id, p.code_map?.files ?? []);
     return id;
+  }
+
+  private insertCodeMap(snapshotId: string, files: readonly CodeMapFile[]): void {
+    const insert = this.sqlite.prepare(
+      "INSERT OR IGNORE INTO code_files (snapshot_id, source_id, path, logic, entry_json) VALUES (?, ?, ?, ?, ?)",
+    );
+    const insertFts = this.sqlite.prepare("INSERT INTO code_files_fts (rowid, path, names, other, about, words) VALUES (?, ?, ?, ?, ?, ?)");
+    const words = (list: string[] | undefined) => codeWords((list ?? []).map((n) => n.replace(/:\d+$/, "")).join(" "));
+    for (const { file, words: more, ...entry } of files) {
+      const at = file.indexOf(":");
+      const filePath = file.slice(at + 1);
+      const added = insert.run(snapshotId, file.slice(0, at), filePath, entry.logic ?? 0, JSON.stringify(entry));
+      if (!added.changes) continue; // listed twice
+      const other = [words(entry.routes), words(entry.tables), words(entry.env)].join(" ");
+      insertFts.run(added.lastInsertRowid, codeWords(filePath), words(entry.names), other, entry.about ?? "", more ?? "");
+    }
   }
 
   private now(): string {

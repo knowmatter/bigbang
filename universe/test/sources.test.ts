@@ -32,6 +32,8 @@ beforeAll(() => {
   file(".env.example", "PAYMENT_KEY=\n");
   file("deploy/tls/server.pem", "-----BEGIN PRIVATE KEY-----\n");
   file("config/secrets/token.txt", "token\n");
+  file("src/credentials/service.ts", ["export class CredentialsService {", '  password = "Sup3rS3cret";', "}", "-----BEGIN PRIVATE KEY-----", "abc", "-----END PRIVATE KEY-----", ""].join("\n"));
+  file("src/credentials/credentials.json", "{}\n");
   file("docs/notes.md", "# Notes\n");
   file("assets/big.txt", "x".repeat(1024 * 1024 + 10));
   file("assets/blob.dat", Buffer.from([0x50, 0x4b, 0x00, 0x01, 0x02]));
@@ -44,7 +46,7 @@ beforeAll(() => {
   repoUrl = pathToFileURL(work).href;
 });
 
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+afterAll(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
 
 function reader(options: Partial<ConstructorParameters<typeof SourceReader>[0]> = {}) {
   return new SourceReader({
@@ -108,10 +110,26 @@ describe("SourceReader", () => {
     expect(await reason(r, source({ excludes: ["docs/"] }), "docs/notes.md")).toMatch(/matches docs\//);
   });
 
+  it("reads programs that handle credentials, with the secrets removed", async () => {
+    const r = reader();
+    const whole = await r.read(source(), { path: "src/credentials/service.ts" });
+    expect(whole.ok && whole.file.text.split("\n").slice(0, 5)).toEqual([
+      "1| export class CredentialsService {",
+      '2|   password = "[REDACTED:secret]";',
+      "3| }",
+      "4| [REDACTED:private-key]",
+      "5| [REDACTED:private-key]",
+    ]);
+    // Also when the lines asked for don't show that a private key started above them.
+    const part = await r.read(source(), { path: "src/credentials/service.ts", startLine: 5, endLine: 5 });
+    expect(part.ok && part.file.text).toBe("5| [REDACTED:private-key]\n");
+    expect(await reason(r, source(), "src/credentials/credentials.json")).toMatch(/never read/);
+  });
+
   it("refuses symbolic links, folders, binary, large and missing files", async () => {
     const r = reader();
     expect(await reason(r, source(), "src/config-link")).toMatch(/symbolic link/);
-    expect(await reason(r, source(), "src")).toMatch(/is a folder\. It holds: charge\.js, config-link, server\.js/);
+    expect(await reason(r, source(), "src")).toMatch(/is a folder\. It holds: charge\.js, config-link, credentials, server\.js/);
     expect(await reason(r, source(), "assets/blob.dat")).toMatch(/binary/);
     expect(await reason(r, source(), "assets/big.txt")).toMatch(/too large/);
     expect(await reason(r, source(), "src/nope.js")).toMatch(/there's no src\/nope\.js/);

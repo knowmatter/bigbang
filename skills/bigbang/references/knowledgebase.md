@@ -173,6 +173,7 @@ Fix every failure before going on. A KB whose citations don't hold up is worse t
 - Publishes: the packages and images it produces
 - Where it runs and how to observe it: a table per environment (and site) of hosts, cluster or namespace | how it is deployed | gateway route | log identifiers (index, source, service name) | dashboards and alerts. Name the live system for each (by its T0 id) and its link for that environment when the T0 has one. This is what lets the assistant go from a question to the right log search or host. When many components are deployed the same way (typical in a monorepo), don't repeat the table: link to the deployment inventory in `infrastructure.md` and keep only what is specific to this component, such as its log identifiers.
 - Notes and gotchas: from T0 `notes`, READMEs and TODOs that matter
+- **Where the code is:** `<bb> check` adds this section, between `<!-- bigbang:code -->` markers: the component's folders, how much of each was read, and the main names in them. Don't write or change it.
 
 **apis/\<name\>.md**
 - Overview: style (REST, GraphQL, gRPC, events), base URL/path, version, auth
@@ -258,7 +259,7 @@ A table of term | meaning | where it appears.
 - A table of id | section | from | revision | status (read / skipped / failed). Repos from a collection are listed under a row for the collection (its `from`, repo count, filter).
   - `from` is redacted if it contains credentials.
 - Then, per failed or skipped source, the reason.
-- **What was read:** `<bb> check` writes this section, between `<!-- bigbang:reading -->` markers: files per source, how many were read, what was skipped and why. Don't write or change it. `/gravity` keeps it as it is.
+- **What was read:** `<bb> check` writes this section, between `<!-- bigbang:reading -->` markers: files per source, how many were read, what was skipped and why, and how much of the code was read or is only on the map. Don't write or change it. `/gravity` keeps it as it is.
 
 **open-questions.md**
 What the team should settle or write down. Start with a sentence for non-technical readers, and link to the risks on `security.md` if there are any. Then exactly these three sections, each a numbered list, or "None.":
@@ -429,6 +430,10 @@ Written last, after the pages. Leave `hash` out: `<bb> check` fills it in. The f
   run.json               the receipt of the last completed run: files
                          read per source, skips with their reasons,
                          searches, and a hash of every page             committed
+  code-map.jsonl         where things are in the code: one line per
+                         file with its names, routes and tables, and
+                         whether it was read. A first line says what
+                         it covers                                      committed
   inventory/<id>.json    file list with hashes, for local sources
                          that are not in a git work tree, and the page
                          list of wiki spaces read by page tree          committed
@@ -447,6 +452,8 @@ In a hub, clones and snapshots go into the shared `<hub>/.bigbang-cache/` instea
 The committed files are all `/gravity` needs. Anyone who checks out the project folder can run it, on any machine. The cache is filled again as needed.
 
 **run.json** is written by `<bb> finish` when every check has passed, and only then. `npx bigbang-kb announce` and `npx bigbang-kb verify` compare it with the files on disk, without AI, and refuse a knowledge base that doesn't match. Never write or edit it. Pages may be edited by hand afterwards: they are named as edited, and must still have valid links and citations. A knowledge base without a receipt can be published, and is reported as "not verified".
+
+**code-map.jsonl** is written by `<bb> finish`, without AI. The project skill and universe search it to find code that no page describes, and then open the file. It says where something is, never what it does. Never write or edit it.
 
 **inventory/\<id\>.json.** Every file of the source after the excludes, read or not, with its hash:
 

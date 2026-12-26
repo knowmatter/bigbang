@@ -3,7 +3,7 @@
 // `verify` afterwards, when the sources may not be on this machine.
 import fs from "node:fs";
 import path from "node:path";
-import { UserError, isDir, isFile, lfHash, readJson, sha256, writeJson, writeText } from "./util.mjs";
+import { isDir, isFile, lfHash, plural, readJson, sha256, UserError, writeJson, writeText } from "./util.mjs";
 import { parseYaml } from "./t0.mjs";
 import { classify, listFiles, readSourceFile, splitLines } from "./files.mjs";
 import { normalizeQuery } from "./search.mjs";
@@ -12,6 +12,7 @@ export const REQUIRED_PAGES = [
   "index.md", "overview.md", "architecture.md", "build-and-deploy.md", "infrastructure.md", "security.md", "operations.md",
   "platforms.md", "development.md", "decisions.md", "glossary.md", "sources.md", "open-questions.md", "changelog.md",
 ];
+export const mapFile = (stateDir) => path.join(stateDir, "code-map.jsonl");
 export const receiptFile = (stateDir) => path.join(stateDir, "run.json");
 
 /** Every markdown page of the knowledge base, as Map(path → {file, text}). */
@@ -294,13 +295,18 @@ export function checkHtml({ kb, pages }) {
 const BLOCK = /<!-- bigbang:reading -->[\s\S]*?<!-- \/bigbang:reading -->/;
 
 /** The "What was read" section of sources.md, written by code so the numbers are right. */
-export function readingBlock(reading, compared, facts, reviewed) {
+export function readingBlock(reading, compared, facts, reviewed, code) {
   const rows = Object.entries(reading).map(([id, r]) => `| ${id} | ${r.files} | ${r.must} | ${r.read} | ${r.skipped.length} | ${r.not_read.length} |`);
   const out = [
     "<!-- bigbang:reading -->", "## What was read", "",
     "Counted by bigbang's script. The other files were searched, and opened when a page needed them.", "",
     "| Source | Files | To read | Read | Skipped | Over the limit |", "|---|---|---|---|---|---|", ...rows,
   ];
+  if (code?.files) {
+    const n = (x) => x.toLocaleString("en-US");
+    const aside = [code.tests && `${n(code.tests)} tests`, code.generated && `${n(code.generated)} generated files`, code.secret && `${n(code.secret)} files that can hold secrets, which are never read`].filter(Boolean);
+    out.push("", `**The code:** ${plural(code.files, "file").replace(/^\d+/, n(code.files))}. ${n(code.full)} read in full, ${n(code.part)} in part, and ${n(code.mapped)} only mapped: their names and places are known, what they do isn't on these pages.${aside.length ? ` Not on the map: ${aside.join(", ")}.` : ""}`);
+  }
   const skipped = Object.entries(reading).flatMap(([id, r]) => r.skipped.map((s) => [s.reason, `${id}/${s.path}`]));
   if (skipped.length) {
     out.push("", "**Skipped, and why:**", "");
@@ -362,6 +368,7 @@ export function verifyProject(root) {
   else if (state.finished !== receipt.finished) problems.push("state.json was completed without bigbang's finish command");
   const last = path.join(stateDir, "T0.last.yaml");
   if (!isFile(last) || lfHash(last) !== receipt.t0_hash) problems.push("T0.last.yaml isn't the one from the last completed run");
+  if (receipt.code_map && (!isFile(mapFile(stateDir)) || lfHash(mapFile(stateDir)) !== receipt.code_map)) problems.push("code-map.jsonl isn't the one from the last completed run");
   const pages = readPages(kb);
   for (const p of Object.keys(receipt.pages ?? {})) if (!pages.has(p)) problems.push(`${p} is gone since the check`);
   const changed = new Map([...pages].filter(([p, { file }]) => receipt.pages?.[p] !== lfHash(file)));

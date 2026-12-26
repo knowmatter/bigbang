@@ -80,6 +80,8 @@ Follow `references/impact.md`. The result is:
 - whether the **project skill** needs refreshing;
 - whether the **HTML** needs rebuilding.
 
+If the code changed but no page is affected, still do the last steps: the changelog, and `<bb> finish`, which makes a new map of the code.
+
 ### Step 5: Check for hand edits
 
 For every page you're about to update or delete:
@@ -138,6 +140,7 @@ Follow `<bigbang>/references/knowledgebase.md` for the format and the audience l
 - **Redaction** runs again on everything you write.
 - **Cascade.** After the direct updates, apply the cascade rules in `impact.md` (index, overview, architecture, glossary, open questions, sources).
 - **Leave "What was read" on `sources.md` as it is** (between the `<!-- bigbang:reading -->` markers). It describes the full bigbang run.
+- **Leave "Where the code is" on component pages to the script** (between the `<!-- bigbang:code -->` markers). `<bb> check` updates it on the pages you wrote.
 - **Record progress.** After writing each page, add its path to `state.json` `gravity.pages_written`. An interrupted run can then resume, and the check in step 9 knows which pages are yours.
 
 ### Step 9: Changelog, project skill and check
@@ -169,7 +172,7 @@ Write these **last** (see "Write the revisions last" in `knowledgebase.md`):
    - `collections` with the new repo lists;
    - removed sources gone;
    - `gravity.summary`: one plain sentence on what changed, for the history.
-4. **Run `<bb> finish`.** It checks once more. Then it sets the status, `t0_hash` and `history`, removes the `gravity` field, and writes `T0.last.yaml` and the receipt. If it reports a problem, fix it and run it again: the run isn't complete until it passes.
+4. **Run `<bb> finish`.** It checks once more. Then it sets the status, `t0_hash` and `history`, removes the `gravity` field, and writes `T0.last.yaml`, a new map of the code and the receipt. If it reports a problem, fix it and run it again: the run isn't complete until it passes.
 
 **Publish to universe**, as in bigbang step 9: from the hub root, run `npx bigbang-kb announce <slug>`. The universe moves the project's agent to the updated knowledge base. It does nothing when no universe is configured or running on this machine, and a failure never fails the run. Skip it in unattended runs (see below).
 

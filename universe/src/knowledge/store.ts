@@ -8,8 +8,9 @@
 // republished mid-run.
 import type Database from "better-sqlite3";
 import type { Db } from "../db/client.js";
+import { codeWords } from "./code-words.js";
 import { splitFrontmatter } from "./markdown.js";
-import type { Manifest, SkillContext, State } from "./publication.js";
+import type { CodeMapFile, Manifest, SkillContext, State } from "./publication.js";
 import { readT0Hints, type T0Hints } from "./t0.js";
 
 export interface ProjectSummary {
@@ -77,6 +78,19 @@ export interface PageContent {
   sections: PageSection[];
 }
 
+/** A file the code map found: a place to look, never an answer. */
+export interface CodePlace {
+  sourceId: string;
+  path: string;
+  /** The component page it belongs to, if one does. */
+  page: string | null;
+  lines: number | null;
+  about: string | null;
+  /** "<name>:<line>", the ones that match the query first. */
+  names: string[];
+  routes: string[];
+}
+
 /** One project's knowledge at one snapshot. */
 export interface ProjectKnowledge {
   readonly slug: string;
@@ -86,6 +100,10 @@ export interface ProjectKnowledge {
   /** Null when the page (or section) doesn't exist in this snapshot. */
   readPage(path: string, section?: string): PageContent | null;
   search(query: string, limit: number): Passage[];
+  /** Whether bigbang published a map of the code with this snapshot. */
+  hasCodeMap(): boolean;
+  /** Files whose path or names match the words, the ones with logic before lists of types. */
+  searchCode(query: string, limit: number): CodePlace[];
 }
 
 export interface KnowledgeStore {
@@ -95,6 +113,8 @@ export interface KnowledgeStore {
 }
 
 const MAX_SEARCH_RESULTS = 10;
+const MAX_CODE_RESULTS = 20;
+const MAX_NAMES = 12;
 const MAX_QUERY_TERMS = 16;
 
 export class SqliteKnowledgeStore implements KnowledgeStore {
@@ -233,6 +253,43 @@ class SqliteProjectKnowledge implements ProjectKnowledge {
           LIMIT ?`,
       )
       .all(match, this.snapshotId, k) as Passage[];
+  }
+
+  hasCodeMap(): boolean {
+    return this.sqlite.prepare("SELECT 1 FROM code_files WHERE snapshot_id = ? LIMIT 1").get(this.snapshotId) !== undefined;
+  }
+
+  searchCode(query: string, limit: number): CodePlace[] {
+    const words = codeWords(query);
+    const match = toMatchExpression(words);
+    if (!match) return [];
+    // A path tells most. bm25 is negative, and lower is better: a file with logic gets up to half more.
+    const rows = this.sqlite
+      .prepare(
+        `SELECT f.source_id AS sourceId, f.path, f.entry_json AS entry
+           FROM code_files_fts JOIN code_files f ON f.id = code_files_fts.rowid
+          WHERE code_files_fts MATCH ? AND f.snapshot_id = ?
+          ORDER BY bm25(code_files_fts, 4.0, 1.0, 1.0, 1.0, 1.0) * (1 + min(f.logic, 20) / 40.0), f.path
+          LIMIT ?`,
+      )
+      .all(match, this.snapshotId, Math.max(1, Math.min(limit, MAX_CODE_RESULTS))) as { sourceId: string; path: string; entry: string }[];
+    const wanted = (words.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).map((w) => w.replace(/(?:ing|ed|es|s)$/, ""));
+    const matchingFirst = (list: string[] = []) => {
+      const matching = new Set(list.filter((n) => wanted.some((w) => n.toLowerCase().includes(w))));
+      return [...matching, ...list.filter((n) => !matching.has(n))].slice(0, MAX_NAMES);
+    };
+    return rows.map(({ sourceId, path, entry }) => {
+      const e = JSON.parse(entry) as Omit<CodeMapFile, "file">;
+      return {
+        sourceId,
+        path,
+        page: e.page ?? null,
+        lines: e.lines ?? null,
+        about: e.about ?? null,
+        names: matchingFirst(e.names),
+        routes: matchingFirst(e.routes),
+      };
+    });
   }
 }
 
