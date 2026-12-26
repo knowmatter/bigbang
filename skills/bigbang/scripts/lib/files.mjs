@@ -129,7 +129,7 @@ export function listFiles(source, t0) {
       for (const e of fs.readdirSync(d, { withFileTypes: true })) {
         const r = rel ? `${rel}/${e.name}` : e.name;
         if (e.isDirectory()) { if (!closedFolder(r)) walk(path.join(d, e.name), r); }
-        else if (e.isFile()) all.push(r);
+        else if (e.isFile() || e.isSymbolicLink()) all.push(r);
       }
     };
     walk(dir, "");
