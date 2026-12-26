@@ -453,7 +453,7 @@ The committed files are all `/gravity` needs. Anyone who checks out the project 
 
 **run.json** is written by `<bb> finish` when every check has passed, and only then. `npx bigbang-kb announce` and `npx bigbang-kb verify` compare it with the files on disk, without AI, and refuse a knowledge base that doesn't match. Never write or edit it. Pages may be edited by hand afterwards: they are named as edited, and must still have valid links and citations. A knowledge base without a receipt can be published, and is reported as "not verified".
 
-**code-map.jsonl** is written by `<bb> finish`, without AI. The project skill and universe search it to find code that no page describes, and then open the file. It says where something is, never what it does. Never write or edit it.
+**code-map.jsonl** is written by `<bb> finish`, without AI. universe searches it to find code that no page describes, and then opens the file. The project skill does so when the source isn't on the machine. It says where something is, never what it does. Never write or edit it.
 
 **inventory/\<id\>.json.** Every file of the source after the excludes, read or not, with its hash:
 
