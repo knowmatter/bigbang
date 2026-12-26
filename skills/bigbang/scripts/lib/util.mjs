@@ -1,7 +1,7 @@
 // Small helpers shared by the bigbang scripts. Node 18+, built-in modules only.
 import fs from "node:fs";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 
 /** A problem the caller can fix. Printed without a stack trace. */
 export class UserError extends Error {}
@@ -35,6 +35,15 @@ export function readJson(file, fallback) {
     throw new UserError(`${toPosix(file)} isn't valid JSON: ${e.message}`);
   }
 }
+
+/** Size as a tool counts it: some cut by bytes, and "–" or "ü" takes more than one. */
+export const sizeOf = (s) => Buffer.byteLength(s);
+
+/**
+ * A short code printed at the very end of a handout. Only someone who got the end of it
+ * can give it back, so a handout that a tool cut can't pass as read.
+ */
+export const endCode = () => Array.from({ length: 4 }, () => "abcdefghjkmnpqrstuvwxyz23456789"[randomInt(31)]).join("");
 
 /** Write through a temporary file, so an interrupted run never leaves half a file. */
 export function writeText(file, text) {

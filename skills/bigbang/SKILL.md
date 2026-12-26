@@ -125,7 +125,7 @@ Follow `references/sources.md` and `references/safety.md`.
 
 Run `<bb> next`, do what it asks, and run it again, until it asks for the page plan (step 5).
 
-**Read everything it prints.** Don't cut its output with `head` or `tail`: you would take notes on something you never saw. If your tool cuts long output, ask for smaller packets with `--again --max-chars 8000`.
+**Read everything it prints.** Don't cut its output with `head` or `tail`: you would take notes on something you never saw. The last line is the command for the next step, often with a `--code`. Run it as it is printed. If you don't have that line, your tool cut the output: get it again in smaller pieces with `--again --max-chars 8000`.
 
 **Reading.** The script chooses the files that must be read (`references/sources.md`, "Depth") and prints them in packets, with line numbers and secrets removed.
 
@@ -154,6 +154,7 @@ Keep running `<bb> next`. It leads the writing too:
 1. **The page plan.** Write `<root>/.bigbang/notes/page-plan.md`: which component, API and database pages this project needs, and the folders or files each one is about. Found another component later? Add it to the plan.
 2. **One page at a time.** For each page, `next` prints what it must contain and your own notes for it. By now you no longer have most of what you read in view, so **write from these notes, not from memory**, and look up details with `<bb> search` and `<bb> open`. Write the page, then run `next` again.
 3. **What reached no page.** At the end, `next` lists the files whose facts are cited nowhere. Add what a reader would look for. For the rest, say why in `<root>/.bigbang/notes/left-out.md`.
+4. **The second look.** When `<bb> check` finds nothing else wrong, `next` puts what you wrote next to the sources once more: every contradiction and unknown, every statement that only a document or a comment supports, and every one whose names aren't in the lines it cites. Compare the words with the lines, then correct the page, or write in `<root>/.bigbang/notes/second-look.md` why the statement stands. This is where false statements are caught, so don't hurry through it.
 
 **Never write that something "was not checked" or "isn't in the lines read".** Check it. The script refuses such sentences.
 
@@ -171,7 +172,7 @@ Inferences become part of the KB, not guesses hidden in prose: each component's 
 
 Write the first entry of `changelog.md`, and `manifest.json` last. Then:
 
-1. **Run `<bb> check`.** It checks the citations, links, pages, manifest and open questions, and that every page got its notes. It also fills in the page hashes and adds what was read to `sources.md`. Fix what it reports until it passes.
+1. **Run `<bb> check`.** It checks the citations, links, pages, manifest and open questions, and that every page got its notes. It also fills in the page hashes and adds what was read to `sources.md`. Fix what it reports. When only the second look is left, it sends you back to `next`; run `check` again after that, until it passes.
 2. **Check by reading,** for a sample of about 15 citations spread over the pages, that the cited lines say what the page claims (`<bb> open`). The script can't judge that.
 
 ### Step 6: Write the project skill
@@ -195,7 +196,7 @@ Only if `knowledgebase.html` is true: follow `references/html.md` and write `<ro
    - the pages written, as a count plus the path to `index.md`;
    - how many files were read, and what was skipped or over the limit and why;
    - the sources skipped and why;
-   - the number of contradictions and unknowns, and the one or two that matter most;
+   - the number of contradictions and unknowns, and the one or two that matter most, in the words of the page;
    - what bigbang itself is missing, such as environments or live systems in the T0. This belongs here, not on `open-questions.md`;
    - if the T0 has no `environments` and the KB inferred some, a ready-to-paste `environments:` block for the T0, so the next run can rely on it;
    - where the skill was installed and how to call it (`/<slug>`);

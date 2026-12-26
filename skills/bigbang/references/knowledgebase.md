@@ -437,8 +437,9 @@ Written last, after the pages. Leave `hash` out: `<bb> check` fills it in. The f
                          is not in a hub and BIGBANG_CACHE is not set   not committed
   notes/                 working notes: per source, the verdicts
                          (compare.md), the page plan (page-plan.md), facts
-                         left out on purpose (left-out.md), and the
-                         script's own progress and logs in run/         not committed
+                         left out on purpose (left-out.md), why statements
+                         stand (second-look.md), and the script's own
+                         progress and logs in run/                      not committed
 ```
 
 In a hub, clones and snapshots go into the shared `<hub>/.bigbang-cache/` instead, or wherever `BIGBANG_CACHE` points ("Where fetched material goes" in `sources.md`).

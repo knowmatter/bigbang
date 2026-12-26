@@ -2,12 +2,15 @@
 // notes checked before the next one. Working data lives in .bigbang/notes/run/.
 import fs from "node:fs";
 import path from "node:path";
-import { UserError, escapeRe, glob, isFile, readJson, writeJson } from "./util.mjs";
+import { UserError, endCode, escapeRe, glob, isFile, readJson, sizeOf, writeJson } from "./util.mjs";
 import { BUDGET, readSourceFile, sortFiles, splitLines } from "./files.mjs";
 import { summarizeSpec } from "./openapi.mjs";
 import { redactLines } from "./redact.mjs";
 
-export const DEFAULT_CHARS = 24_000;
+/** Size of everything one command prints. AI tools cut long output, often at 30,000. */
+export const DEFAULT_CHARS = 22_000;
+/** What is printed around the material: the instructions, and the list of files. */
+export const FRAME = 2_600;
 const LONG_LINE = 1_500;
 const SPEC_IN_FULL = 30_000;
 
@@ -135,14 +138,14 @@ function take(progress, source, files, max, redact) {
     const f = files.find((x) => x.path === q.path);
     const lines = renderFile(source.root, q.path, { summary: f.summary, lines: f.lines, redact });
     const body = [];
-    let used = q.path.length + 60;
+    let used = 2 * sizeOf(q.path) + 90;
     let i = q.from - 1;
     for (; i < lines.length; i++) {
       if (!lines[i].trim()) continue;
       const l = f.summary ? lines[i] : numbered(i + 1, lines[i]);
-      if (used + l.length + 1 > room && (units.length || body.length)) break;
+      if (used + sizeOf(l) + 1 > room && (units.length || body.length)) break;
       body.push(l);
-      used += l.length + 1;
+      used += sizeOf(l) + 1;
     }
     const finished = i >= lines.length;
     // Don't start a file when only a small part of it fits.
@@ -158,6 +161,9 @@ function take(progress, source, files, max, redact) {
 
 export const notesPath = (dirs, id, n) => path.join(dirs.notes, id, `${String(n).padStart(2, "0")}.md`);
 
+/** "CHECK: none" says that there is no claim. */
+export const NO_CLAIM = /^(none|nothing|no claims?|n\/a)\b/i;
+
 // Only letters and digits, without markdown: how a quote and its document are compared.
 const bareWords = (text) => text.replace(/\]\([^)]*\)/g, "]").replace(/<[^>]+>/g, " ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
@@ -172,7 +178,7 @@ export function checkQuotes({ text, id, files, read }) {
   const out = [];
   for (const line of text.split(/\r?\n/)) {
     const m = line.match(/^\W*CHECK(?!\w)\W*?(["“].+|\w.*)$/);
-    if (!m) continue;
+    if (!m || NO_CLAIM.test(m[1])) continue;
     const refs = [...m[1].matchAll(/\[([a-z0-9][a-z0-9_-]*):([^\]#]+)[^\]]*\]/g)];
     const own = refs.filter((r) => r[1] === id && isDoc(r[2]));
     if (!own.length) {
@@ -219,9 +225,10 @@ export function checkNotes(units, text) {
 
 /**
  * Close the worker's open packet if its notes are complete, then hand out the
- * next one. Returns {blocked}, {packet} or {finished: true}.
+ * next one. `code`: what stood at the end of the open one.
+ * Returns {blocked}, {packet} or {finished: true}.
  */
-export function nextPacket({ plan, dirs, source, t0, max = DEFAULT_CHARS, worker = "main", again = false }) {
+export function nextPacket({ plan, dirs, source, t0, max = DEFAULT_CHARS, worker = "main", again = false, code }) {
   const files = plan.sources[source.id].files;
   const redact = t0.safety?.redact_secrets !== false;
   return withProgress(plan, dirs, source.id, (p) => {
@@ -234,6 +241,8 @@ export function nextPacket({ plan, dirs, source, t0, max = DEFAULT_CHARS, worker
       delete p.open[worker];
     } else if (open) {
       const file = notesPath(dirs, source.id, open.n);
+      if (open.code && code?.toLowerCase() === open.code) delete open.code;
+      if (open.code) return { blocked: { n: open.n, file, unseen: true, code } };
       if (!isFile(file)) return { blocked: { n: open.n, file, missing: open.units, absent: true } };
       const text = fs.readFileSync(file, "utf8");
       const { missing, nothing } = checkNotes(open.units, text);
@@ -245,10 +254,11 @@ export function nextPacket({ plan, dirs, source, t0, max = DEFAULT_CHARS, worker
     }
     if (!p.queue.length) return { finished: true, others: Object.keys(p.open) };
     const n = again && open ? open.n : 1 + Math.max(0, ...p.done.map((d) => d.n), ...Object.values(p.open).map((o) => o.n));
-    const units = take(p, source, files, max, redact);
-    p.open[worker] = { n, units: units.map(({ body, ...u }) => u) };
+    const units = take(p, source, files, Math.max(1500, max - FRAME), redact);
+    const end = endCode();
+    p.open[worker] = { n, code: end, units: units.map(({ body, ...u }) => u) };
     const leftChars = p.queue.reduce((sum, q) => sum + (files.find((f) => f.path === q.path)?.size ?? 0), 0);
-    return { packet: { n, units, file: notesPath(dirs, source.id, n), more: p.queue.length, about: Math.ceil((leftChars * 1.1) / max) } };
+    return { packet: { n, units, code: end, file: notesPath(dirs, source.id, n), more: p.queue.length, about: Math.ceil((leftChars * 1.1) / (max - FRAME)) } };
   });
 }
 

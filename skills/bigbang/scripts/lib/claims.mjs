@@ -5,7 +5,7 @@ import path from "node:path";
 import { isFile, readJson, writeJson } from "./util.mjs";
 import { classify, listFiles, splitLines } from "./files.mjs";
 import { eachFile } from "./search.mjs";
-import { renderFile, runDir } from "./packets.mjs";
+import { NO_CLAIM, renderFile, runDir } from "./packets.mjs";
 import { redactLines } from "./redact.mjs";
 
 const MAX_FOUND = 40;    // items found by code; what the AI notes has no limit
@@ -317,7 +317,7 @@ function noted(dirs, sources) {
     for (const f of fs.readdirSync(dir).filter((n) => /^\d+\.md$/.test(n)).sort((a, b) => number(a) - number(b))) {
       for (const l of splitLines(fs.readFileSync(path.join(dir, f), "utf8"))) {
         const m = l.match(/^\W*(CHECK|CONFLICT)(?!\w)[^\w"“]*(.+)$/);
-        if (!m) continue;
+        if (!m || NO_CLAIM.test(m[2])) continue;
         const refs = [...m[2].matchAll(/([a-z0-9][a-z0-9_-]*:[^\]\s,]+#L\d+(?:-L?\d+)?)/g)].map((r) => r[1]);
         const text = claimKey(m[2]);
         items.push({ type: m[1].toLowerCase(), source: s.id, key: text, question: m[1] === "CHECK" ? `The document says: ${text} Is that exactly what the code or config does?` : `Noted while reading: ${text} Which side does the code confirm?`, places: refs.map((at) => ({ at, text: "" })) });

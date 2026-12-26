@@ -294,7 +294,7 @@ export function checkHtml({ kb, pages }) {
 const BLOCK = /<!-- bigbang:reading -->[\s\S]*?<!-- \/bigbang:reading -->/;
 
 /** The "What was read" section of sources.md, written by code so the numbers are right. */
-export function readingBlock(reading, compared, facts) {
+export function readingBlock(reading, compared, facts, reviewed) {
   const rows = Object.entries(reading).map(([id, r]) => `| ${id} | ${r.files} | ${r.must} | ${r.read} | ${r.skipped.length} | ${r.not_read.length} |`);
   const out = [
     "<!-- bigbang:reading -->", "## What was read", "",
@@ -312,6 +312,7 @@ export function readingBlock(reading, compared, facts) {
   if (over.length) out.push("", `**Not read, because the limit for one run was reached:** ${over.slice(0, 20).map((p) => `\`${p}\``).join(", ")}${over.length > 20 ? ` and ${over.length - 20} more` : ""}`);
   if (compared) out.push("", `**Claims compared with the code and config:** ${compared.items}, of which ${compared.contradictions} ${compared.contradictions === 1 ? "is a contradiction" : "are contradictions"} and ${compared.unsure} couldn't be settled.${compared.dropped ? ` The script found ${compared.dropped} more possible ones that weren't compared.` : ""}`);
   if (facts) out.push("", `**Facts noted while reading:** from ${facts.files} files. ${facts.leftOut ? `${facts.leftOut} of them ${facts.leftOut === 1 ? "is" : "are"} on no page, because a reader wouldn't look for what ${facts.leftOut === 1 ? "it says" : "they say"}.` : "All of them are cited on a page."}`);
+  if (reviewed) out.push("", `**Second look:** ${reviewed} open questions and statements that had only a document behind them were put next to the code once more before the pages were accepted.`);
   out.push("<!-- /bigbang:reading -->");
   return out.join("\n");
 }

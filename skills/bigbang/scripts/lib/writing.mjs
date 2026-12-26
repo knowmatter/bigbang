@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { escapeRe, glob, isFile, readJson, writeJson } from "./util.mjs";
+import { endCode, escapeRe, glob, isFile, readJson, sizeOf, writeJson } from "./util.mjs";
 import { listFiles, splitLines } from "./files.mjs";
 import { runDir } from "./packets.mjs";
 import { claimKey } from "./claims.mjs";
@@ -185,14 +185,14 @@ export function noteLines({ notes, pages, page }) {
   return [...fresh, ...[...told].flatMap(([p, l]) => [`Already on ${p}. Link to it, and repeat only what a reader needs here:`, ...l])];
 }
 
-/** Split lines into parts of at most `max` characters. */
+/** Split lines into parts of at most `max` bytes. */
 export function splitParts(lines, max) {
   const parts = [[]];
   let used = 0;
   for (const l of lines) {
-    if (used + l.length + 1 > max && parts[parts.length - 1].length) { parts.push([]); used = 0; }
+    if (used + sizeOf(l) + 1 > max && parts[parts.length - 1].length) { parts.push([]); used = 0; }
     parts[parts.length - 1].push(l);
-    used += l.length + 1;
+    used += sizeOf(l) + 1;
   }
   return parts;
 }
@@ -221,17 +221,24 @@ export const writingProgress = (dirs) => readJson(progressFile(dirs), { done: []
 /**
  * The next part of a page's notes, or the page that must be written first. The parts of
  * the open page are kept, so that nothing gets lost when other pages change meanwhile.
- * Returns {page, part, of, lines, exists}, {write: page} or {finished: true}.
+ * `code`: what stood at the end of the last part.
+ * Returns {page, part, of, lines, exists, code}, {unseen: page}, {write: page} or {finished: true}.
  */
-export function nextPage({ dirs, order, exists, lines, room, again }) {
+export function nextPage({ dirs, order, exists, lines, room, again, code }) {
   const p = writingProgress(dirs);
   const show = () => {
     const { page, parts, at } = p.open;
     p.done = p.done.filter((x) => x !== page);
     if (at + 1 >= parts.length) p.done.push(page);
+    p.open.code = endCode();
     writeJson(progressFile(dirs), p);
-    return { page, part: at, of: parts.length, lines: parts[at], exists: exists(page) };
+    return { page, part: at, of: parts.length, lines: parts[at], exists: exists(page), code: p.open.code };
   };
+  if (p.open?.code && !again) {
+    if (code?.toLowerCase() !== p.open.code) return { unseen: p.open.page };
+    delete p.open.code;
+    writeJson(progressFile(dirs), p);
+  }
   if (p.open && again) {
     p.open.parts.splice(p.open.at, 1, ...splitParts(p.open.parts[p.open.at], room(p.open.page)));
     return show();

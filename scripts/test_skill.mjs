@@ -68,10 +68,18 @@ function hub({ t0 = "", html = false } = {}) {
   const p = { dir, repo, root: path.join(dir, "projects", "shop"), revision: git("rev-parse", "HEAD").trim() };
   p.file = (f) => path.join(p.root, f);
   p.read = (f) => fs.readFileSync(p.file(f), "utf8");
+  // Like an AI that runs the last line it got: next gets the code that stood there.
+  const codes = new Map();
   p.bb = (...args) => {
+    const worker = args[args.indexOf("--worker") + 1 || args.length] ?? "main";
+    if (args[0] === "next" && !args.includes("--code") && !args.includes("--again") && codes.has(worker)) args.push("--code", codes.get(worker));
     return new Promise((resolve) => {
       execFile(process.execPath, [BB, ...args], { cwd: dir, encoding: "utf8", env: { ...process.env, BIGBANG_CACHE: "" } },
-        (e, stdout, stderr) => resolve({ code: e ? e.code : 0, out: stdout + stderr }));
+        (e, stdout, stderr) => {
+          const end = stdout.match(/--code ([a-z0-9]{4})\s*$/);
+          if (end) codes.set(worker, end[1]);
+          resolve({ code: e ? e.code : 0, out: stdout + stderr });
+        });
     });
   };
   p.record = () => {
@@ -133,9 +141,23 @@ async function finishWriting(p, questions = QUESTIONS) {
   writePages(p, questions);
   for (let i = 0; i < 60; i++) {
     const { out } = await p.bb("next");
-    if (!/^Page \d+ of/.test(out)) return out;
+    if (/^Page \d+ of/.test(out)) continue;
+    if (/^Second look/.test(out)) await secondLook(p);
+    return out;
   }
   throw new Error("writing never ended");
+}
+
+/** Look at every statement again, and let each one stand. Returns everything that was shown. */
+async function secondLook(p) {
+  const shown = [];
+  for (let i = 0; i < 20; i++) {
+    const { out } = await p.bb("next");
+    if (!/^Second look/.test(out)) return shown.join("\n");
+    shown.push(out);
+    fs.appendFileSync(p.file(".bigbang/notes/second-look.md"), [...out.matchAll(/^(R\d+) \(/gm)].map((m) => `${m[1]}: stands [shop:src/index.js#L2] the code shows it\n`).join(""));
+  }
+  throw new Error("the second look never ended");
 }
 /** A run up to the point where the pages are written. */
 async function runTo(p, questions) {
@@ -317,6 +339,8 @@ test("finish refuses unread files, unsearched unknowns and broken citations", as
   const found = await p.bb("search", "renew certificates", "certificate expiry");
   assert.match(found.out, /shop:\.github\/workflows\/certs\.yml#L1/);
   assert.match(found.out, /Nothing holds "certificate expiry"/);
+  assert.match((await p.bb("finish")).out, /1 open question or statement without a second look/);
+  await secondLook(p);
   assert.equal((await p.bb("finish")).code, 0);
 });
 
@@ -393,6 +417,7 @@ test("the check refuses \"not checked\", and contradictions that weren't judged 
   fs.appendFileSync(p.file(".bigbang/notes/compare.md"), "X7: fine [shop:src/config.js#L1] [guide:guide.md#L5] two separate settings\n");
   assert.match((await p.bb("check")).out, /you judged this "fine" in X7/);
   fs.appendFileSync(p.file(".bigbang/notes/compare.md"), "X7: contradiction [shop:src/config.js#L1] [guide:guide.md#L5] the same setting twice\n");
+  await secondLook(p);
   assert.equal((await p.bb("check")).code, 0);
   // A judged contradiction must be on the page.
   writePages(p);
@@ -418,8 +443,8 @@ test("a claim holds the document's own words", async () => {
   assert.match(await says("CHECK: payments work in euros and dollars [shop:README.md#L3]"), /quote the document's own words/);
   assert.match(await says('- **CHECK:** "payments work in euros and dollars" [shop:README.md#L3]'), /these words aren't in README\.md/);
   assert.match(await says('CHECK: "listens on port 8081" [shop:src/index.js#L2]'), /it cites no document/);
-  // Markdown, case and a left-out part don't matter.
-  assert.equal(await says('- CHECK: "Set SHOP_SIGNIN_MODE to off … the guide is at src/handlers/orders.js" (sign-in) [shop:README.md#L11-L13]'), "");
+  // Markdown, case and a left-out part don't matter, and "none" is no claim.
+  assert.equal(await says('- CHECK: none needed, only facts from CI\n- CHECK: "Set SHOP_SIGNIN_MODE to off … the guide is at src/handlers/orders.js" (sign-in) [shop:README.md#L11-L13]'), "");
 });
 
 test("a link in a document to a file that isn't there is compared", async () => {
@@ -438,6 +463,91 @@ test("a link in a document to a file that isn't there is compared", async () => 
   assert.doesNotMatch(out, /The docs point to[^\n]*vX\.Y\.Z/);
   write(p.root, { ".bigbang/notes/compare.md": `${id}: fine [shop:.github/workflows/README.md#L5] it says so` });
   assert.match((await p.bb("next")).out, /cites only the document with the dead link/);
+});
+
+test("a handout that was cut can't pass as read", async () => {
+  const p = hub();
+  await p.bb("start", "shop"); p.record();
+  const first = (await p.bb("next")).out;
+  const code = first.match(/--code ([a-z0-9]{4})\n$/)[1];
+  takeNotes(p, first);
+  // The notes are complete, but without the last line nobody knows whether the packet was.
+  const none = await p.bb("next", "--code", "");
+  assert.equal(none.code, 1);
+  assert.match(none.out, /The last line of packet 1 of shop has a code[\s\S]*--again --max-chars 8000/);
+  assert.ok(!none.out.includes(code));
+  assert.match((await p.bb("next", "--code", "zzzz")).out, /"zzzz" isn't the code/);
+  const second = (await p.bb("next", "--code", code)).out;
+  assert.match(second, /^Packet 1 of guide/);
+  takeNotes(p, second);
+  await readAll(p); await settleClaims(p);
+  write(p.root, { ".bigbang/notes/page-plan.md": "none: a very small shop, everything is on the other pages\n" });
+  assert.match((await p.bb("next")).out, /^Page 1 of/);
+  assert.match((await p.bb("next", "--code", "")).out, /The last line of the notes for architecture\.md has a code/);
+});
+
+test("the second look shows each doubtful statement next to the code, and again when it changes", async () => {
+  const p = hub();
+  fs.mkdirSync(path.join(p.repo, "src/orders"), { recursive: true });
+  write(p.repo, {
+    "src/orders/limits.js": ["// Orders are kept for `keepDays`: 30 days.", "export const keepDays = 14;", "", "export function mayReturn(order) {", "  return order.age < keepDays;", "}"],
+    "docs/orders.md": ["# Orders", "", "Set `keepDays` to change how long orders stay: 30 days.", "The `nightly-export` job sends them to the archive."],
+  });
+  const unknown = QUESTIONS.replace("## Unknown\n\nNone.", '## Unknown\n\n2. **When can an order be returned?** The rule isn\'t stated [shop:src/orders/limits.js#L4]. Searched: "keep days", "may return"');
+  await p.bb("start", "shop"); p.record();
+  await readAll(p); await settleClaims(p);
+  await p.bb("search", "keep days", "may return"); await p.bb("open", "shop:src/orders/limits.js");
+  await finishWriting(p, unknown);
+  const page = (extra) => { const text = p.read("knowledgebase/operations.md"); write(p.root, { "knowledgebase/operations.md": `${text.split("\n## Orders")[0]}\n## Orders\n\n${extra}\n` }); };
+  const table = "| Job | What it does |\n|---|---|\n| `nightly-export` | Sends `orders` away [shop:docs/orders.md#L4] |";
+  page(`Orders are kept for 30 days, see \`keepDays\` [shop:docs/orders.md#L3]. The code has \`keepDays\` [shop:src/orders/limits.js#L2]. A comment says \`keepDays\` is 30 [shop:src/orders/limits.js#L1]. Returns use \`refundWindow\` [shop:src/orders/limits.js#L5].\n\n${table}`);
+
+  // Nothing else is wrong, so check sends it back to next.
+  const before = await p.bb("check");
+  assert.equal(before.code, 1);
+  assert.match(before.out, /1 problem to fix:\n  4 open questions and statements without a second look/);
+  const { out } = await p.bb("next");
+  const block = (words) => out.split("\n\n").find((b) => /^R\d+ /.test(b) && b.includes(words)) ?? "";
+  assert.match(block("Orders are kept for 30 days"), /only a document or comment says so[\s\S]*In code and config:\n    \[shop:src\/orders\/limits\.js#L2\] export const keepDays = 14;/);
+  assert.match(block("A comment says"), /only a document or comment/);
+  assert.match(block("`nightly-export` | Sends"), /Nowhere in code or config: "nightly-export"/);
+  assert.match(block("refundWindow"), /the cited lines don't have these names/);
+  assert.equal(block("The code has"), "");
+  const id = (words) => block(words).match(/^R\d+/)[0];
+
+  // "stands" needs a reason. A corrected statement comes back once; one with code behind it doesn't.
+  const [a, b, c, d] = ["Orders are kept for 30 days", "A comment says", "`nightly-export` | Sends", "refundWindow"].map(id);
+  fs.appendFileSync(p.file(".bigbang/notes/second-look.md"), `${a}: stands\n${b}: stands the comment is quoted as a comment\n${c}: stands only the team knows the job\n${d}: stands the name is from the guide\n`);
+  assert.match((await p.bb("next")).out, /Second look: 1 statement left[\s\S]*Your line: say why it stands/);
+  page(`Orders are kept for 14 days, see \`keepDays\` [shop:src/orders/limits.js#L2]. A comment says \`keepDays\` is thirty [shop:src/orders/limits.js#L1].\n\n${table}`);
+  const again = (await p.bb("next")).out;
+  assert.match(again, /Second look: 1 statement left/);
+  assert.match(again, /is thirty/);
+  await secondLook(p);
+  assert.equal((await p.bb("check")).code, 0);
+  assert.match(p.read("knowledgebase/sources.md"), /\*\*Second look:\*\* \d+ open questions and statements/);
+});
+
+test("the second look puts an unknown next to the lines around it, and names files that are never read", async () => {
+  const p = hub();
+  fs.mkdirSync(path.join(p.repo, "ops"), { recursive: true });
+  write(p.repo, { "ops/renew.sh": ["openssl genpkey -out certs/storeKey.pem", "git add certs", "git commit -m renew", "git push origin main"], "certs/storeKey.pem": "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----" });
+  await p.bb("start", "shop"); p.record();
+  await readAll(p); await settleClaims(p);
+  await p.bb("search", "store key", "git add"); await p.bb("open", "shop:ops/renew.sh");
+  const asks = QUESTIONS.replace("## Unknown\n\nNone.", '## Unknown\n\n2. **Is `storeKey.pem` pushed?** The job adds the folder [shop:ops/renew.sh#L2]. Searched: "store key", "git add"');
+  await finishWriting(p, QUESTIONS);
+  writePages(p, asks);
+  const { out } = await p.bb("next");
+  assert.match(out, /^Second look/);
+  assert.match(out, /\(open-questions\.md; unknown\): \*\*Is `storeKey\.pem` pushed\?/);
+  assert.match(out, /    4\tgit push origin main/);
+  assert.match(out, /Never read, so not searched: shop:certs\/storeKey\.pem/);
+  assert.ok(!out.includes("BEGIN PRIVATE KEY"));
+  // An open question can't stand without the place that was looked at.
+  const id = out.match(/^(R\d+) \(open-questions\.md; unknown\)/m)[1];
+  fs.appendFileSync(p.file(".bigbang/notes/second-look.md"), `${id}: stands nobody says whether it is pushed\n`);
+  assert.match((await p.bb("next")).out, /Your line: cite the place you looked at/);
 });
 
 test("every conflict the AI notes is compared, also one noted later", async () => {
@@ -473,6 +583,7 @@ test("an unknown needs the code opened, and the questions a team asks need an an
   await p.bb("search", "parcel days"); await p.bb("search", "parcel waits");
   assert.match((await p.bb("check")).out, /How long does a parcel wait.*haven't opened/);
   await p.bb("open", "shop:src/deep/er/still/parcel.js");
+  assert.match(await secondLook(p), /parcel\.js#L2\] export const parcelDays = 9;/);
   assert.equal((await p.bb("check")).code, 0);
 
   const team = async (text) => { write(p.root, { ".bigbang/notes/team-questions.md": text }); return (await p.bb("check")).out; };
@@ -603,6 +714,7 @@ test("a source that failed must be named under Not read", async () => {
   await finishWriting(p, QUESTIONS.replace("[guide:guide.md#L3]", "[shop:README.md#L3]"));
   assert.match((await p.bb("finish")).out, /"Not read" is empty, but not everything was read: source guide failed \(no access\)/);
   writePages(p, QUESTIONS.replace("[guide:guide.md#L3]", "[shop:README.md#L3]").replace("## Not read\n\nNone.", "## Not read\n\n2. The guide: no access."));
+  await secondLook(p);
   const r = await p.bb("finish");
   assert.equal(r.code, 0, r.out);
 });
