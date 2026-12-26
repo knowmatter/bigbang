@@ -1246,6 +1246,25 @@ test("key code: a small project is read completely, in a large one every compone
   assert.equal(map.files.filter((f) => f.kind === "code").length, 60);
 });
 
+test("key code: many similar files don't push out the code that several folders use", () => {
+  const logic = (n) => Array.from({ length: n }, (_, i) => `  if (x === ${i}) return rules.check(${i}); // ${"a rule ".repeat(12)}`).join("\n");
+  const parts = ["alerts", "storage", "login", "reports", "search", "sharing", "history", "export"];
+  const files = { "package.json": "{}", "src/formats/base.js": `export class BaseFormat {\n${logic(10)}\n}\n` };
+  for (let i = 0; i < 30; i++) files[`src/formats/format${i}.js`] = `import { BaseFormat } from "./base";\nimport { ${parts.map((p) => `${p}Service`).join(", ")} } from "../services";\nexport class Format${i} extends BaseFormat {\n${logic(300 + i)}\n}\n`;
+  parts.forEach((p, i) => files[`src/${p}/service.js`] = `import { ${parts[(i + 1) % parts.length]}Service } from "../services";\nexport function ${p}Service(x) {\n${logic(12)}\n}\n`);
+  const dir = path.join(work, "similar");
+  write(dir, files);
+  const s = { id: "similar", dir, root: dir, kind: "local", section: "project", revision: "1" };
+  const { files: list, depth, chosen } = sortFiles(s, {});
+  const map = buildMap([s], {});
+  markKeyCode({ plan: { sources: { similar: { section: "project", depth, chosen, files: list } } }, map, planned: new Set(["similar"]) });
+  const uses = (p) => map.files.find((f) => f.path === p).uses;
+  assert.equal(uses("src/formats/base.js"), 1);
+  assert.equal(uses("src/login/service.js"), 2);
+  const key = list.filter((f) => f.key).map((f) => f.path);
+  for (const p of parts) assert.ok(key.includes(`src/${p}/service.js`), `${p}: ${key}`);
+});
+
 test("the code map is published with the run, and the pages say what was read and what wasn't", async () => {
   const p = hub({ depth: "quick" });
   write(p.repo, { "src/orders/cancel.js": ["// Decides when an order may be cancelled.", "export function cancelOrder(order) {", `  const token = "${PASSWORD}";`, "  if (order.sent) throw new Error('sent');", "}"], "src/credentials.json": PASSWORD });

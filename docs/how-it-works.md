@@ -129,7 +129,7 @@ The script sorts every file by its path. At the default depth, `standard`:
 | **Counted only** | Tests, generated code, licenses | Named as numbers on `sources.md` |
 | **Never read** | `.env` files, keys, certificates and other files that can hold secrets, also binaries and dependencies | The full list is in [`references/safety.md`](../skills/bigbang/references/safety.md) |
 
-- **How key code is chosen:** files that bring many other parts together and decide a lot (`if`, loops, errors) score highest. Every component gets at least one while there is room, and one folder gets at most two. When all code of a project fits, all of it is read.
+- **How key code is chosen:** files that bring many other parts together, decide a lot (`if`, loops, errors) and are used in many folders score highest. A long file doesn't win by its length alone. Every component gets at least one while there is room, and one folder gets at most two. When all code of a project fits, all of it is read.
 - **Limit:** about 400,000 tokens per run. The most important files come first, and what is over the limit is listed on `sources.md`.
 - **Other depths:** `quick` reads less and no key code. `deep` reads all code outside tests, up to the limit.
 

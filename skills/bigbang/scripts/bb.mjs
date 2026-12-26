@@ -364,6 +364,7 @@ function sayWriting(p, { ready, plan, claims, verdicts, max, again, code }) {
         `${n.exists ? "The page exists: add what these notes have and it doesn't." : `Now write ${show(path.join(dirs.kb, n.page))}, with your file-writing tool. updated: ${new Date().toISOString().slice(0, 10)}`}`,
         "- Every fact keeps its citation. Cite the file, not its folder. Leave out what a reader of this page wouldn't look for.",
         "- The notes are short: use search and open for the details this page needs.",
+        "- A value is a claim too: a default, a limit, \"not set\", \"none\". Open the line that sets it, and cite it. Count with a command, or leave the number out.",
         "- Never write that something wasn't checked. Check it. If no source answers it, search in at least two ways, and keep it for open-questions.md.",
         n.page === "open-questions.md" ? "- A contradiction you found while writing belongs here too, with both places. Two parts with their own settings, or an old and a new way that both still work, are none." : null,
         n.page === "open-questions.md" ? `- Go through the questions a team asks, above. Search for each answer first: if you find it, add it to the page it belongs to. Then write ${show(teamFile(dirs))}, one line per question.` : null,

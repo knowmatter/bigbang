@@ -156,7 +156,7 @@ Fix every failure before going on. A KB whose citations don't hold up is worse t
 **architecture.md**
 - Components: a table of component | role (inferred: api, batch, service, frontend, library, other) | exposure (external, internal, none) | language | responsibility | page link. With many components, one table per role. Use `other` for deployed things that aren't part of the product, such as a load generator or test harness, and say what they are.
 - Communication: sync/async calls, protocols, the gateway, shared databases; a diagram of components and their calls
-- Main flows: 2–5 key user or business flows as Mermaid sequence diagrams, each with numbered steps and citations
+- Main flows: 2–5 key user or business flows as Mermaid sequence diagrams, each with numbered steps and citations. Follow each flow through the code: open what a step calls, from the first step to the last, and keep their order. A step you didn't read isn't in the flow.
 - Deployment view: what runs where, linking to `infrastructure.md`
 - Cross-cutting concerns: auth (link to `security.md`), config, logging, error handling, and the shared libraries that provide them (link to `platforms.md`)
 - Conventions: the T0 `conventions` that shape the architecture, cited

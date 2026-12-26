@@ -10,7 +10,7 @@ import { citationsOf, mapFile } from "./verify.mjs";
 const cacheFile = (dirs) => path.join(dirs.notes, "run", "code-map.json");
 
 /** Raise it when the map of an unchanged project would come out different. */
-const VERSION = 2;
+const VERSION = 3;
 /** Code read in full in a standard run, besides start files, in characters. About 60,000 tokens. */
 export const KEY_CHARS = 216_000;
 const KEY_MAX = 60_000;       // a larger file would take the room of several others
@@ -215,19 +215,22 @@ export function buildMap(sources, t0) {
       code.push([entry, root, [...count].sort((a, b) => b[1] - a[1]).slice(0, Math.max(MAX_WORDS, Math.min(120, Math.floor(2_000_000 / list.length))))]);
     }
   }
-  // Used by: how many other files mention a name that only this file (or one more) defines.
+  // Used by: in how many folders other files mention a name that only this file (or one more)
+  // defines. Folders, because a hundred files of the same sort next to each other are one user.
   const definedIn = new Map();
   for (const [e] of code) for (const n of new Set((e.names ?? []).map(nameOf))) if (n.length > 4) definedIn.set(n, [...(definedIn.get(n) ?? []), e]);
   for (const [n, where] of definedIn) if (where.length > 2) definedIn.delete(n);
+  const usedIn = new Map();
   // The files are read again, because the text of a large project doesn't fit in memory.
   for (const [e, root] of code) {
     let text;
     try { text = readSourceFile(root, e.path); } catch { continue; }
     const used = new Set();
     for (const x of new Set((text ?? "").match(/[A-Za-z_]\w{4,}/g))) for (const d of definedIn.get(x) ?? []) if (d !== e) used.add(d);
-    for (const d of used) d.uses = (d.uses ?? 0) + 1;
+    for (const d of used) usedIn.set(d, (usedIn.get(d) ?? new Set()).add(`${e.id}:${path.posix.dirname(e.path)}`));
     if (used.size) e.calls = used.size;
   }
+  for (const [d, folders] of usedIn) d.uses = folders.size;
   // A word tells files apart when this one uses it often and few others do.
   for (const [e, , count] of code) {
     const top = count.filter(([w]) => code.length < 20 || inFiles.get(w) < code.length / 4)
@@ -336,8 +339,9 @@ const log = (n) => Math.log2(1 + (n ?? 0));
 /**
  * A file explains the system when it brings many parts together and decides something.
  * That others use it counts less, or helpers would win. A shorter file wins from an equal one.
+ * Each number counts by its logarithm, so that a long file full of decisions doesn't win by length.
  */
-export const scoreOf = (f, size) => Math.sqrt(f.logic ?? 0) * (0.5 + log(f.calls)) * (1 + log(f.uses) / 4) / (size / 3.6 + 300) ** 0.25 * (ASIDE.test(f.path) ? 0.2 : HELPER.test(f.path) ? 0.6 : 1);
+export const scoreOf = (f, size) => log(f.logic) * (0.5 + log(f.calls)) * (1 + log(f.uses) / 4) / (size / 3.6 + 300) ** 0.25 * (ASIDE.test(f.path) ? 0.2 : HELPER.test(f.path) ? 0.6 : 1);
 
 /**
  * Mark the key code of the newly planned sources as "must be read". A project whose code
