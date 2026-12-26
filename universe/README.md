@@ -28,7 +28,7 @@ The bundle's format is [`src/schema/publication.v1.json`](src/schema/publication
 ## Answers and citations
 
 An agent answers by searching and reading its project's knowledge base, then cites what it used. Each citation is checked against what the agent actually read in the conversation:
-- **green** means it read that page (or section, or those source lines) before citing it; click a page citation to open the page beside the chat, and a source citation to open those lines on GitHub, GitLab, Bitbucket or Azure DevOps;
+- **green** means it got that page, section or those source lines from its tools in this conversation: it read them, found the section in a search, or repeats a source citation from a page it read. It doesn't prove that the sentence is right. Click a page citation to open the page beside the chat, and a source citation to open those lines on GitHub, GitLab, Bitbucket or Azure DevOps;
 - **grey, struck through** means it didn't, for example a real page it never opened. Treat those statements with care.
 
 A conversation keeps the agent version it started with, and each answer uses the knowledge that was current when it started, even if bigbang publishes an update meanwhile.
@@ -211,6 +211,8 @@ With Docker, keep the port on `127.0.0.1` and run the proxy on the same server, 
 npm test             # vitest
 npm run typecheck    # server and web app
 ```
+
+How universe receives knowledge and answers a question, step by step: [How it works inside](../docs/how-it-works.md#universe-answering-in-the-browser).
 
 The code is in `src/`:
 - `knowledge/`: publications, the registry of snapshots, and `KnowledgeStore`, the one way agents and the UI read knowledge.

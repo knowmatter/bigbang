@@ -2,7 +2,9 @@
 
 Thanks for helping. bigbang is young, so the most useful thing you can do is **run it on a real project and tell us what happened**. Code and docs changes are welcome too.
 
-bigbang is a set of agent skills: markdown instructions, plus a small script in [`skills/bigbang/scripts/`](skills/bigbang/scripts/) that leads a run and checks the result. A contribution is usually a change to the instructions in `skills/`, the script, the T0 schema, or the HTML templates.
+bigbang is a set of agent skills: markdown instructions, plus a small script in [`skills/bigbang/scripts/`](skills/bigbang/scripts/) that leads a run and checks the result. A contribution is usually a change to the instructions in `skills/`, the script, the T0 schema, or the HTML templates. universe is a separate web app in [`universe/`](universe/).
+
+Before you change code, read [How it works inside](docs/how-it-works.md). It also lists [what must be changed together](docs/how-it-works.md#where-to-make-a-change). [Design decisions](docs/design-decisions.md) says why things are as they are.
 
 ## Report a bang
 

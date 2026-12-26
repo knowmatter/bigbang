@@ -441,6 +441,11 @@ Details are in [`references/safety.md`](skills/bigbang/references/safety.md).
 - [Commands](docs/commands.md): `/bigbang`, `/gravity`, `npx bigbang-kb` and environment variables
 - [Universe](universe/README.md): running it, its settings, models, backups and team mode
 
+For developers:
+
+- [How it works inside](docs/how-it-works.md): what bigbang, gravity and universe do step by step, and where to make a change
+- [Design decisions](docs/design-decisions.md): why they are built this way, and what was tried and removed
+
 ## Roadmap
 
 **Phase 1: bigbang and gravity**
@@ -480,7 +485,7 @@ skills/bigbang/
 skills/gravity/
 ├── SKILL.md                  the /gravity skill: usage and steps
 └── references/               change detection, page impact, scheduling
-docs/                         T0 configuration, connecting to universe, commands
+docs/                         T0 configuration, connecting to universe, commands; how it works inside, design decisions
 projects/sample/              example T0 and the output layout (skeleton)
 bin/cli.js, package.json      the npx bigbang-kb installer, announce and verify (no dependencies)
 scripts/                      checks run by CI: T0 files, the skill's script, the sample knowledge base, links, the installer
