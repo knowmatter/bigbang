@@ -8,7 +8,7 @@ Before you change code, read [How it works inside](docs/how-it-works.md). It als
 
 ## Report a bang
 
-Run `/bigbang` on any project, public or your own, and open a [Bang report](https://github.com/bigbang-kb/bigbang/issues/new?template=bang-report.yml). Tell us:
+Run `/bigbang` on any project, public or your own, and open a [Bang report](https://github.com/knowmatter/bigbang/issues/new?template=bang-report.yml). Tell us:
 - which AI tool and model you used;
 - the depth, and roughly how big the project is (repos, languages);
 - what was wrong, missing or slow, and what was good.

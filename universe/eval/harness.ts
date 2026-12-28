@@ -21,7 +21,7 @@ export const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const FIXTURE_HUB = fileURLToPath(new URL("./fixtures/hub/", import.meta.url));
 /** Source repos for the fixture hub's projects, by source id: made into real git repos for each run. */
 export const FIXTURE_REPOS = fileURLToPath(new URL("./fixtures/repos/", import.meta.url));
-/** A clone of github.com/bigbang-kb/demo-online-boutique next to this repo. */
+/** A clone of github.com/knowmatter/demo-online-boutique next to this repo. */
 export const DEFAULT_DEMO_HUB = path.resolve(REPO_ROOT, "../demo-online-boutique");
 
 const EVAL_OWNER = "own_00000000-0000-4000-8000-00000000e7a1";
@@ -173,7 +173,7 @@ function publishProjects(
   for (const [slug, hub] of projects) {
     const dir = hub === "fixture" ? hubs.fixture : hubs.demo;
     if (!dir || !existsSync(path.join(dir, "projects", slug))) {
-      unavailable.set(slug, `no ${hub} hub with projects/${slug} (clone github.com/bigbang-kb/demo-online-boutique, or pass --demo-hub)`);
+      unavailable.set(slug, `no ${hub} hub with projects/${slug} (clone github.com/knowmatter/demo-online-boutique, or pass --demo-hub)`);
       continue;
     }
     const publication = announce.buildPublication(dir, slug, "eval");

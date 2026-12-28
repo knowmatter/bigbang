@@ -12,11 +12,11 @@
     "documentation",
     "ai"
   ],
-  "homepage": "https://github.com/bigbang-kb/bigbang#readme",
-  "bugs": "https://github.com/bigbang-kb/bigbang/issues",
+  "homepage": "https://github.com/knowmatter/bigbang#readme",
+  "bugs": "https://github.com/knowmatter/bigbang/issues",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/bigbang-kb/bigbang.git"
+    "url": "git+https://github.com/knowmatter/bigbang.git"
   },
   "license": "Apache-2.0",
   "bin": {

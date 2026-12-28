@@ -1,5 +1,5 @@
 # Cases for Online Boutique, the knowledge base in the public demo hub
-# (github.com/bigbang-kb/demo-online-boutique). The eval publishes it from a
+# (github.com/knowmatter/demo-online-boutique). The eval publishes it from a
 # clone: by default ../demo-online-boutique next to this repo, or --demo-hub.
 # See harbor-bikes.yaml for the format.
 

@@ -12,7 +12,7 @@ https://github.com/user-attachments/assets/64262cbc-7780-4532-b1df-878845d58a7f
 
 > **Status: early stage.** bigbang has been tested end to end in Claude Code and GitHub Copilot; OpenAI Codex and Cursor are untested so far. Universe has had its first release (0.1.0). Try it, break it and tell us what happened. See the [roadmap](#roadmap).
 
-**See a real one:** [bigbang-kb/demo-online-boutique](https://github.com/bigbang-kb/demo-online-boutique) holds the knowledge base and assistant that bigbang generated from Google's Online Boutique, with the knowledge base pages exactly as bigbang wrote them. Read it on GitHub, or clone it and ask `/online-boutique` questions.
+**See a real one:** [knowmatter/demo-online-boutique](https://github.com/knowmatter/demo-online-boutique) holds the knowledge base and assistant that bigbang generated from Google's Online Boutique, with the knowledge base pages exactly as bigbang wrote them. Read it on GitHub, or clone it and ask `/online-boutique` questions.
 
 **Contents:** [What are bigbang, gravity and universe?](#what-are-bigbang-gravity-and-universe) · [How to try it](#how-to-try-it) · [Install and use universe](#install-and-use-universe) · [Install and use bigbang](#install-and-use-bigbang) · [What it looks like](#what-it-looks-like) · [What you get](#what-you-get-after-bigbang) · [Using it across a company](#using-bigbang-across-a-company) · [Safety and privacy](#safety-and-privacy) · [Troubleshooting](#troubleshooting) · [Documentation](#documentation) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
@@ -103,7 +103,7 @@ Put your API key in a `.env` file and start the ready-made image:
 echo "ANTHROPIC_API_KEY=..." > .env      # or another provider's key: see .env.example
 docker run -d --name universe --restart unless-stopped \
   -p 127.0.0.1:4100:4100 --env-file .env -v universe-data:/data \
-  ghcr.io/bigbang-kb/universe:latest
+  ghcr.io/knowmatter/universe:latest
 ```
 
 On Windows PowerShell:
@@ -112,7 +112,7 @@ On Windows PowerShell:
 Set-Content -Path .env -Value "ANTHROPIC_API_KEY=..." -Encoding ascii
 docker run -d --name universe --restart unless-stopped `
   -p 127.0.0.1:4100:4100 --env-file .env -v universe-data:/data `
-  ghcr.io/bigbang-kb/universe:latest
+  ghcr.io/knowmatter/universe:latest
 ```
 
 Open http://127.0.0.1:4100. **The page is empty for now:** your first project's agent appears there once you run bigbang on it, in the next part.
@@ -151,7 +151,7 @@ Open your AI tool in `knowledge-hub/` and run everything there. Later, `npx bigb
 <summary>Without Node.js: copy the skills by hand</summary>
 
 ```bash
-git clone https://github.com/bigbang-kb/bigbang.git
+git clone https://github.com/knowmatter/bigbang.git
 mkdir -p knowledge-hub/.claude/skills knowledge-hub/projects
 cp -r bigbang/skills/bigbang bigbang/skills/gravity knowledge-hub/.claude/skills/
 ```
@@ -159,7 +159,7 @@ cp -r bigbang/skills/bigbang bigbang/skills/gravity knowledge-hub/.claude/skills
 On Windows (PowerShell):
 
 ```powershell
-git clone https://github.com/bigbang-kb/bigbang.git
+git clone https://github.com/knowmatter/bigbang.git
 New-Item -ItemType Directory -Force knowledge-hub/.claude/skills, knowledge-hub/projects | Out-Null
 Copy-Item -Recurse bigbang/skills/bigbang, bigbang/skills/gravity knowledge-hub/.claude/skills/
 ```
@@ -287,7 +287,7 @@ The assistant answers from these pages and cites them too:
 
 In universe, every citation in an answer is checked against what the agent actually read in that conversation. A click opens the page or the source lines, so you can check the answer yourself; a citation the agent never read is crossed out.
 
-The complete Online Boutique knowledge base and assistant are in the [demo repo](https://github.com/bigbang-kb/demo-online-boutique). [`projects/sample/`](projects/sample/) shows the complete layout for a fictional bookshop. It's a skeleton: the files, frontmatter and sections are real, but there's no content, because its sources are imaginary.
+The complete Online Boutique knowledge base and assistant are in the [demo repo](https://github.com/knowmatter/demo-online-boutique). [`projects/sample/`](projects/sample/) shows the complete layout for a fictional bookshop. It's a skeleton: the files, frontmatter and sections are real, but there's no content, because its sources are imaginary.
 
 ## What you get after bigbang
 
@@ -494,7 +494,7 @@ universe/                     the universe web app (TypeScript; its own README, 
 
 ## Contributing
 
-Contributions are very welcome. The project is young, so trying it on a real project and [reporting back](https://github.com/bigbang-kb/bigbang/issues/new?template=bang-report.yml) is one of the most useful things you can do.
+Contributions are very welcome. The project is young, so trying it on a real project and [reporting back](https://github.com/knowmatter/bigbang/issues/new?template=bang-report.yml) is one of the most useful things you can do.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the principles, good first contributions and how to change the T0 format. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). To report a security problem, such as a secret copied into a knowledge base, see [SECURITY.md](SECURITY.md).
 

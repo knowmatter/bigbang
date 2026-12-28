@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/bigbang-kb/bigbang/universe/src/schema/publication.v1.json",
+  "$id": "https://github.com/knowmatter/bigbang/universe/src/schema/publication.v1.json",
   "title": "bigbang publication v1",
   "description": "What bigbang sends to a universe (npx bigbang-kb announce) to publish or withdraw one project's knowledge. The bundle is the knowledge snapshot: the universe never reads the hub itself.",
   "type": "object",

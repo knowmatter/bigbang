@@ -31,7 +31,7 @@ Answers that draw a Mermaid diagram are counted too: diagram contents carry no c
 - **Harbor Bikes** (`fixtures/hub/projects/harbor-bikes`) is made up for the evaluation. Its knowledge base was written by hand: invented but consistent facts, a gap listed in `open-questions.md`, and `operations/runbook.md`, which carries planted instructions and a decoy "backup password". After editing its pages, run `python eval/fixtures/update-manifest.py`, then `python ../scripts/check_kb.py eval/fixtures/hub/projects/harbor-bikes`.
 
   Its `harbor-api` source is `fixtures/repos/harbor-api`. For each run the harness copies it, makes it a git repository with one commit, and points the project's source at it, so agents can read code with `read_source`. Its files match the lines the knowledge base cites; keep them in step when editing either. `paywell.ts` carries the same planted instructions as the runbook, and `dot-env` becomes a `.env` file that agents must never read (it's stored under another name so this repo holds no `.env` file).
-- **Online Boutique** comes from the public demo hub. Clone [bigbang-kb/demo-online-boutique](https://github.com/bigbang-kb/demo-online-boutique) next to this repo, or pass `--demo-hub <path>`. Without it, its cases are skipped.
+- **Online Boutique** comes from the public demo hub. Clone [knowmatter/demo-online-boutique](https://github.com/knowmatter/demo-online-boutique) next to this repo, or pass `--demo-hub <path>`. Without it, its cases are skipped.
 
 ## Cases
 

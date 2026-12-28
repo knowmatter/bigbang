@@ -1,6 +1,6 @@
 name: universe image
 
-# Publishes universe's container image to ghcr.io/bigbang-kb/universe when a
+# Publishes universe's container image to ghcr.io/knowmatter/universe when a
 # universe tag is pushed (separate from bigbang-kb's npm tags, v*):
 #   1. set "version" in universe/package.json, commit
 #   2. git tag universe-v0.1.0 && git push origin universe-v0.1.0
