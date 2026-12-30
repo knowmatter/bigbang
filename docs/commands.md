@@ -14,11 +14,11 @@ Run them all in your knowledge hub. `<project>` is the project's folder name in 
 |---|---|
 | `/bigbang <project>` | Builds the project's knowledge base and assistant from its T0. If it was interrupted, run it again to continue. |
 | `/bigbang` | Uses the `T0.yaml` in the current folder, or lists the hub's projects and asks which one. |
-| `/bigbang init <where>` | Drafts a T0 for you to check and complete. |
+| `/bigbang init <where> ...` | Drafts a T0 for you to check and complete, or adds to the one you have. |
 
 If the knowledge base already exists, `/bigbang` doesn't rebuild it; use `/gravity` to update it. To start over, ask for a fresh run.
 
-**`<where>`** is one of:
+**`<where>`** is one or more of these, in any mix:
 
 | Start from | Example |
 |---|---|
@@ -30,7 +30,23 @@ If the knowledge base already exists, `/bigbang` doesn't rebuild it; use `/gravi
 | Option | What it does |
 |---|---|
 | `--name <name>` | The project's name. Default: taken from the page, URL or folder. |
-| `--pages <n>` | From a wiki page: the most pages to read. Default: 20. |
+| `--pages <n>` | From wiki pages: the most pages to read, all together. Default: 20. |
+
+**Several at once.** Separate them with spaces, and put an address that contains a space in quotes:
+
+```text
+/bigbang init https://github.com/my-org/shop https://github.com/my-org/payments "mcp://wiki/spaces/SHOP/pages/Shop Overview"
+```
+
+You get one T0 with all of them. A repository you give twice, e.g. as a folder and as a URL, is listed once. A source that can't be read is written as a comment, with the reason.
+
+**Adding to a T0 you have.** Give the project's name:
+
+```text
+/bigbang init https://github.com/my-org/invoices --name shop
+```
+
+It asks whether to add to the T0 or start over. Adding only inserts lines: everything you wrote stays as it is.
 
 ## `/gravity`
 

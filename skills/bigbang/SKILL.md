@@ -47,7 +47,7 @@ The text after `/bigbang` decides what to do:
 | Input | Action |
 |---|---|
 | A path ending in `.yaml` or `.yml` | Bang that T0. |
-| `init [folder \| repo-url \| project-url \| wiki-page]` | Draft a T0 by scanning a folder (default: current folder), from one repo's URL, by listing a git host project's repos, or by reading a project's wiki page. Follow `references/init.md`. |
+| `init [<source> ...]` | Draft a T0 from one or more sources, in any mix: a folder to scan (default: the current one), a repo's URL, a git host project or org whose repos to list, a project's wiki page. If the project already has a T0, offer to add them to it. Follow `references/init.md`. |
 | A name, e.g. `sample` | Find `projects/<name>/T0.yaml` in the hub (see "Finding the hub" below). If it doesn't exist, offer to run init for that name. |
 | Nothing | Use `./T0.yaml` if it exists. Otherwise find the hub, list every `projects/*/T0.yaml` in it and ask which one. If there are none, offer init. |
 

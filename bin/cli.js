@@ -28,7 +28,8 @@ const TOOLS = {
 const INIT_EXAMPLES = `  /bigbang init <wiki-page-url>                   your project's wiki page
   /bigbang init https://github.com/<org>/<repo>   one repository
   /bigbang init https://github.com/<org>          all repositories of an org or project
-  /bigbang init <folder>                          code already on your machine`;
+  /bigbang init <folder>                          code already on your machine
+  /bigbang init <wiki-page-url> <repo-url> ...    several of these at once`;
 
 const HELP = `bigbang-kb ${PKG.version}: install the bigbang and gravity skills
 

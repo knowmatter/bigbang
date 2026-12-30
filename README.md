@@ -187,16 +187,22 @@ You list where to look; bigbang works out the rest by reading (which repos are A
 
 There are two ways to get a T0.
 
-**Let bigbang draft it** from wherever your project is best described. In your AI tool:
+**Let bigbang draft it** from wherever your project is described. In your AI tool:
 
 ```text
-/bigbang init https://github.com/my-org/my-app               # one repository
-/bigbang init https://git.example.com/projects/PROJ          # a whole project or org on your git host
-/bigbang init ../my-project-repos                            # a folder with your cloned repos
-/bigbang init mcp://wiki/spaces/PROJ/pages/Project Overview  # the project's wiki page (or its URL)
+/bigbang init https://github.com/my-org/my-app                 # one repository
+/bigbang init https://git.example.com/projects/PROJ            # a whole project or org on your git host
+/bigbang init ../my-project-repos                              # a folder with your cloned repos
+/bigbang init "mcp://wiki/spaces/PROJ/pages/Project Overview"  # the project's wiki page (or its URL)
 ```
 
-It writes `projects/<project name>/T0.yaml`. From a wiki page, it reads that page and up to 20 related pages (`--pages` changes that). It drafts the repos, environments, log and monitoring links and owners from them, and marks every value with the page it came from, so you can check it.
+Give several at once if your project is spread out, in any mix:
+
+```text
+/bigbang init https://github.com/my-org/shop https://github.com/my-org/payments https://wiki.example.com/pages/shop
+```
+
+It writes `projects/<project name>/T0.yaml`. To add sources to a T0 you already have, name its project, e.g. `--name shop`. From a wiki page, it reads that page and up to 20 related pages (`--pages` changes that). It drafts the repos, environments, log and monitoring links and owners from them, and marks every value with the page it came from, so you can check it.
 
 **The draft is a starting point.** Check it, and add the wikis, config repos and live systems it couldn't find: the more sources the T0 lists, the more complete the knowledge base.
 
