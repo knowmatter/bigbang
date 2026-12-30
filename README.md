@@ -10,7 +10,7 @@ bigbang reads a project's repos, docs and configs, and builds a knowledge base w
 
 https://github.com/user-attachments/assets/64262cbc-7780-4532-b1df-878845d58a7f
 
-> **Status: early stage.** bigbang has been tested end to end in Claude Code and GitHub Copilot; OpenAI Codex and Cursor are untested so far. Universe has had its first release (0.1.0). Try it, break it and tell us what happened. See the [roadmap](#roadmap).
+> **Status: early stage.** bigbang has been tested end to end in Claude Code and GitHub Copilot; OpenAI Codex and Cursor are untested so far. Universe is at its second release (0.2.0). Try it, break it and tell us what happened. See the [roadmap](#roadmap).
 
 **See a real one:** [knowmatter/demo-online-boutique](https://github.com/knowmatter/demo-online-boutique) holds the knowledge base and assistant that bigbang generated from Google's Online Boutique, with the knowledge base pages exactly as bigbang wrote them. Read it on GitHub, or clone it and ask `/online-boutique` questions.
 

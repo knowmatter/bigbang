@@ -1,6 +1,6 @@
 {
   "name": "bigbang-kb",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The answers are in your code. Let the whole company ask. bigbang builds a cited knowledge base and a project assistant from your repos, docs and configs; universe gives every project its own AI agent.",
   "keywords": [
     "agent-skills",

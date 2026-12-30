@@ -88,7 +88,7 @@ Open http://127.0.0.1:4100, then run `/bigbang` in a hub on the same machine, or
 - **What the options do:** `-v universe-data:/data` keeps the database and the copies of the source code in a volume, so they survive updates. `127.0.0.1:` keeps universe reachable from this machine only, which matters in local mode, where publishing needs no token. `--env-file` keeps your key out of your shell history.
 - **Other settings** go in the same `.env`, one `NAME=value` per line: [`.env.example`](.env.example) lists them all, and [Settings](#settings) describes them. Leave out `UNIVERSE_PORT` and `UNIVERSE_DATA_DIR`. To use another port, change the first number: `-p 127.0.0.1:4200:4100`, and [tell bigbang the address](../docs/connect-universe.md).
 - **The log:** `docker logs -f universe`.
-- **Update:** `docker pull ghcr.io/knowmatter/universe:latest`, then `docker rm -f universe` and the same `docker run` command. The data stays in the volume. To stay on one version, use its tag (e.g. `:0.1.0`) instead of `latest`.
+- **Update:** `docker pull ghcr.io/knowmatter/universe:latest`, then `docker rm -f universe` and the same `docker run` command. The data stays in the volume. To stay on one version, use its tag (e.g. `:0.2.0`) instead of `latest`.
 - **Private repositories:** add `-v /path/to/git-home:/git-home:ro` and `UNIVERSE_GIT_HOME=/git-home` in `.env` (see [Source code](#source-code)).
 
 ### With docker compose, from the repository
