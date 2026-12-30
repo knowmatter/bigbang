@@ -29,6 +29,8 @@ ENV NODE_ENV=production \
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+# The same files as in the root of the repository.
+COPY LICENSE NOTICE ./
 # Owned by the unprivileged user, so new volumes mounted here are too.
 RUN mkdir -p /data/sources && chown -R node:node /data
 USER node

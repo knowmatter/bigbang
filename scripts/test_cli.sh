@@ -17,6 +17,14 @@ if tar -tzf "$tgz" | grep -qE "^package/(scripts|projects|\.github)/"; then
   echo "FAIL: package contains repo-only folders"; exit 1
 fi
 
+# Everything we publish carries the license and the notice. The universe image
+# is built from universe/, so it has its own copies.
+packed=$(tar -tzf "$tgz")
+for f in LICENSE NOTICE; do
+  grep -qx "package/$f" <<<"$packed" || { echo "FAIL: package has no $f"; exit 1; }
+  cmp -s "$f" "universe/$f" || { echo "FAIL: universe/$f differs from $f"; exit 1; }
+done
+
 # Pass the tarball as a relative path: npm on Windows can't read Git Bash's /tmp paths.
 run() { (cd "$work" && npx --yes "./$(basename "$tgz")" "$@" </dev/null); }
 

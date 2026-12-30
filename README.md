@@ -500,4 +500,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the principles, good first contributi
 
 ## License
 
-[Apache License 2.0](LICENSE)
+[Apache License 2.0](LICENSE). If you share bigbang, or something you built from it, keep the [NOTICE](NOTICE) with it.

@@ -24,7 +24,8 @@
   },
   "files": [
     "bin/",
-    "skills/"
+    "skills/",
+    "NOTICE"
   ],
   "engines": {
     "node": ">=18"
